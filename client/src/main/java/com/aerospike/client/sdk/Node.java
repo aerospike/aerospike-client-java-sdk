@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -427,9 +428,8 @@ public class Node implements Closeable {
                 }
 
                 boolean nodeValidated = false;
-                Host sharedHost = null;
-                String sharedOwner = null;
-                int sharedCount = 0;
+                List<Host> sharedHosts = new ArrayList<Host>();
+                List<String> sharedOwners = new ArrayList<String>();
 
                 // Find first host that connects.
                 for (Host host : peer.hosts) {
@@ -438,10 +438,8 @@ public class Node implements Closeable {
                     if (owner != null) {
                         logShared(peer, host, owner);
 
-                        if (sharedCount++ == 0) {
-                            sharedHost = host;
-                            sharedOwner = owner;
-                        }
+                        sharedHosts.add(host);
+                        sharedOwners.add(owner);
                         continue;
                     }
 
@@ -461,10 +459,8 @@ public class Node implements Closeable {
                             nv.primaryConn.close();
                             logShared(peer, host, owner);
 
-                            if (sharedCount++ == 0) {
-                                sharedHost = host;
-                                sharedOwner = owner;
-                            }
+                            sharedHosts.add(host);
+                            sharedOwners.add(owner);
                             continue;
                         }
 
@@ -516,10 +512,10 @@ public class Node implements Closeable {
                     }
                 }
 
-                if (sharedCount > 0 && sharedCount == peer.hosts.size() && log.isWarnEnabled()) {
+                if (sharedHosts.size() > 0 && sharedHosts.size() == peer.hosts.size() && log.isWarnEnabled()) {
                     log.atWarn()
                         .addKeyValue(Cluster.CONTEXT, cluster.def.getClusterName())
-                        .log(new AerospikeException.TranslationCollision(peer.nodeName, sharedOwner, sharedHost,
+                        .log(new AerospikeException.TranslationCollision(peer.nodeName, sharedHosts, sharedOwners,
                         cluster.tend.translatorName()).getMessage());
                 }
 
