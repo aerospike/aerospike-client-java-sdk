@@ -361,7 +361,7 @@ public class ClusterTend implements Runnable {
             catch (Throwable e) {
                 peers.fail(seed);
 
-                if (seed.tlsName != null && def.getTlsBuilder() == null) {
+                if (seed.tlsName != null && seed.tlsName.length() > 0 && def.getTlsBuilder() == null) {
                     // Fail immediately for known configuration errors like this.
                     throw new AerospikeException.Connection("Seed host tlsName '" + seed.tlsName +
                         "' defined but client TLS not enabled", e);
