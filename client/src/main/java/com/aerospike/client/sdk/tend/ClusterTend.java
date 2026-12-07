@@ -545,8 +545,8 @@ public class ClusterTend implements Runnable {
                         peers.removeNode(node);
                     }
                 }
-                else {
-                    // Node not responding. Remove it.
+                else if (! node.hasMoveCandidate()) {
+                    // Node not responding and cannot move to another address of its hostname. Remove it.
                     peers.removeNode(node);
                 }
             }
