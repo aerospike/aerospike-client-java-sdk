@@ -146,8 +146,9 @@ public class PortMapTranslationTest {
 		assertEquals(0, b.accepted.get());
 		assertEquals(-1, seed.getPeersGeneration());
 
-		List<String> collisions = warnings();
-		assertEquals(2, collisions.size(), collisions.toString());
+		List<String> collisions = warnings().stream().filter(m -> m.startsWith("Error -26,")).toList();
+		assertEquals(2, collisions.size(), warnings().toString());
+		assertEquals(4, warnings().size(), warnings().toString());
 
 		for (String message : collisions) {
 			assertNames(message, "Address translator port-map ", "BB9B", "BB9C", "to the same address 127.0.0.1:" + b.port());
@@ -230,6 +231,7 @@ public class PortMapTranslationTest {
 		List<String> warnings = stderr.toString(StandardCharsets.UTF_8).lines()
 			.filter(line -> line.startsWith(warnPrefix))
 			.map(line -> line.substring(line.indexOf(" - ") + 3))
+			.map(message -> message.replaceFirst("^aerospike\\.cluster=\\S* ", ""))
 			.toList();
 		return warnings.subList(Math.min(warningsCleared, warnings.size()), warnings.size());
 	}

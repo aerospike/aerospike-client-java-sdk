@@ -17,7 +17,9 @@
 package com.aerospike.client.sdk.tend;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +44,7 @@ public final class PeerParser {
     private String nodeName;
     private String tlsName;
     private List<Host> advertised;
+    private Set<Host> translated;
     private final int portDefault;
     public final int generation;
 
@@ -155,6 +158,7 @@ public final class PeerParser {
         parser.offset++;
         peer.alternateMissing = cluster.getClusterDefinition().isUseServicesAlternate() && parser.buffer[parser.offset + 1] == ']';
         peer.advertised = advertised = cluster.getClusterTend().getNotifyViewChange() ? new ArrayList<Host>() : null;
+        peer.translated = translated = new HashSet<Host>(4);
         peer.hosts = parseHosts();
         parser.expect(']');
         return peer;
@@ -222,6 +226,11 @@ public final class PeerParser {
         if (advertised != null) {
             advertised.add(new Host(host, tlsName, port));
         }
-        return cluster.getClusterTend().translateAddress(nodeName, tlsName, host, port);
+        Host h = cluster.getClusterTend().translateAddress(nodeName, tlsName, host, port);
+
+        if (h.port != port || ! h.name.equals(host)) {
+            translated.add(h);
+        }
+        return h;
     }
 }

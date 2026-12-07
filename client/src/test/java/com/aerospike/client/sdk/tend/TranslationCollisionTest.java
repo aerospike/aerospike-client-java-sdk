@@ -60,19 +60,23 @@ import com.aerospike.client.sdk.discovery.PassThroughAddressTranslator;
 import com.aerospike.client.sdk.util.Version;
 
 public class TranslationCollisionTest {
+	private static final String SKIP = "Skip address ";
 	private final List<FakeNode> servers = new ArrayList<>();
 	private final List<Node> nodes = new ArrayList<>();
 	private Cluster cluster;
 
 	/**
 	 * slf4j-simple writes {@code [thread] LEVEL logger - message} lines to the current
-	 * {@code System.err}. WARN lines logged on the test thread are the legacy test's warnings; the
-	 * tend thread's are ignored.
+	 * {@code System.err}. INFO and WARN lines logged on the test thread are the legacy test's
+	 * logs; the tend thread's are ignored.
 	 */
 	private final ByteArrayOutputStream stderr = new ByteArrayOutputStream();
 	private PrintStream originalErr;
-	private String warnPrefix;
-	private int warningsCleared;
+	private String threadPrefix;
+	private int logsCleared;
+
+	private record LogEntry(String level, String message) {
+	}
 
 	static final class OneAddressTranslator implements AddressTranslator {
 		private final int port;
@@ -89,7 +93,7 @@ public class TranslationCollisionTest {
 
 	@BeforeEach
 	void setUp() {
-		warnPrefix = "[" + Thread.currentThread().getName() + "] WARN ";
+		threadPrefix = "[" + Thread.currentThread().getName() + "] ";
 		originalErr = System.err;
 		System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
 	}
@@ -128,6 +132,8 @@ public class TranslationCollisionTest {
 		for (String message : collisions()) {
 			assertNames(message, "BB9B", "BB9C", "127.0.0.1:" + b.port(), "static-map", "Give each node its own reachable address or mapping");
 		}
+		assertEquals(2, skips("WARN").size());
+		assertEquals(List.of(), skips("INFO"));
 	}
 
 	@Test
@@ -252,6 +258,8 @@ public class TranslationCollisionTest {
 			for (String message : collisions()) {
 				assertNames(message, "BB9N", "BB9L", "localhost:" + live.port(), "pass-through");
 			}
+			assertEquals(3, skips("INFO").size());
+			assertEquals(List.of(), skips("WARN"));
 		}
 		finally {
 			nodesMap.remove(liveNode.getName());
@@ -285,7 +293,7 @@ public class TranslationCollisionTest {
 	}
 
 	@Test
-	void passThroughPeersOnOneEndpointInOneReplyCreateNeither() throws Exception {
+	void addressAnsweringAsNewcomerIsSkippedAndNewcomerKept() throws Exception {
 		FakeNode b = server("BB9B");
 		FakeNode a = server("BB9A", "[[BB9B,,[127.0.0.1:" + b.port() + "]],[BB9N,,[localhost:" + b.port() + "]]]");
 		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
@@ -294,14 +302,17 @@ public class TranslationCollisionTest {
 		seed.refreshPeers(peers);
 		nodes.addAll(peers.nodes.values());
 
-		assertTrue(peers.nodes.isEmpty(), peers.nodes.keySet().toString());
+		assertEquals(List.of("BB9B"), new ArrayList<>(peers.nodes.keySet()));
+		assertTrue(peers.nodes.get("BB9B").isActive());
 		assertEquals(-1, seed.getPeersGeneration());
 		assertEquals(1, collisions().size());
 		assertNames(collisions().get(0), "BB9N", "BB9B", "localhost:" + b.port(), "pass-through");
+		assertEquals(1, skips("INFO").size());
+		assertNames(skips("INFO").get(0), "BB9N", "BB9B", "localhost:" + b.port());
 	}
 
 	@Test
-	void passThroughPeersOnOneEndpointInReverseOrderCreateNeither() throws Exception {
+	void addressAnsweringAsListedPeerIsSkippedAndListedPeerJoins() throws Exception {
 		FakeNode b = server("BB9B");
 		FakeNode a = server("BB9A", "[[BB9N,,[localhost:" + b.port() + "]],[BB9B,,[127.0.0.1:" + b.port() + "]]]");
 		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
@@ -310,11 +321,10 @@ public class TranslationCollisionTest {
 		seed.refreshPeers(peers);
 		nodes.addAll(peers.nodes.values());
 
-		assertTrue(peers.nodes.isEmpty(), peers.nodes.keySet().toString());
+		assertEquals(List.of("BB9B"), new ArrayList<>(peers.nodes.keySet()));
 		assertEquals(-1, seed.getPeersGeneration());
-		assertEquals(2, collisions().size());
+		assertEquals(1, collisions().size());
 		assertNames(collisions().get(0), "BB9N", "BB9B", "localhost:" + b.port(), "pass-through");
-		assertNames(collisions().get(1), "BB9B", "BB9N", "127.0.0.1:" + b.port(), "pass-through");
 	}
 
 	@Test
@@ -331,6 +341,126 @@ public class TranslationCollisionTest {
 		assertEquals(5, seed.getPeersGeneration());
 		assertEquals(1, warnings().size());
 		assertNames(warnings().get(0), "Peer node BB9N is different than actual node BB9B");
+	}
+
+	@Test
+	void aliasAddressFirstThenOwnAddressPeerJoins() throws Exception {
+		FakeNode live = server("BB9L");
+		FakeNode p = server("BB9P");
+		FakeNode a = server("BB9A", "[[BB9P,,[localhost:" + live.port() + ",127.0.0.1:" + p.port() + "]]]");
+		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
+		Node liveNode = node(live);
+		HashMap<String,Node> nodesMap = nodesMap();
+		nodesMap.put(liveNode.getName(), liveNode);
+
+		try {
+			Peers peers = new Peers(16);
+			seed.refreshPeers(peers);
+			nodes.addAll(peers.nodes.values());
+
+			assertEquals(List.of("BB9P"), new ArrayList<>(peers.nodes.keySet()));
+			assertEquals(new Host("127.0.0.1", p.port()), peers.nodes.get("BB9P").getHost());
+			assertSame(liveNode, nodesMap.get("BB9L"));
+			assertTrue(liveNode.isActive());
+			assertEquals(5, seed.getPeersGeneration());
+			assertEquals(List.of(), warnings());
+			assertEquals(1, skips("INFO").size());
+			assertNames(skips("INFO").get(0), "BB9P", "BB9L", "localhost:" + live.port());
+		}
+		finally {
+			nodesMap.remove(liveNode.getName());
+		}
+	}
+
+	@Test
+	void twoNamesAtOneSocketCollide() throws Exception {
+		FakeNode x = server("BB9X");
+		FakeNode a = server("BB9A", "[[BB9P,,[localhost:" + x.port() + "]]]");
+		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
+		Node liveNode = node("BB9L", x);
+		HashMap<String,Node> nodesMap = nodesMap();
+		nodesMap.put(liveNode.getName(), liveNode);
+
+		try {
+			Peers peers = new Peers(16);
+			seed.refreshPeers(peers);
+			nodes.addAll(peers.nodes.values());
+
+			assertTrue(peers.nodes.isEmpty(), peers.nodes.keySet().toString());
+			assertSame(liveNode, nodesMap.get("BB9L"));
+			assertTrue(liveNode.isActive());
+			assertEquals(-1, seed.getPeersGeneration());
+			assertEquals(1, collisions().size());
+			assertNames(collisions().get(0), "BB9P", "BB9L", "localhost:" + x.port(), "pass-through");
+		}
+		finally {
+			nodesMap.remove(liveNode.getName());
+		}
+	}
+
+	@Test
+	void skipLogLevelFollowsTranslation() throws Exception {
+		FakeNode b = server("BB9B");
+		FakeNode a = server("BB9A", "[[BB9B,,[10.0.0.2:" + b.port() + "]],[BB9C,,[127.0.0.1:" + b.port() + "]]]");
+		Node seed = node(definition().ipMap(Map.of("10.0.0.2", "127.0.0.1")), a);
+
+		Peers peers = new Peers(16);
+		seed.refreshPeers(peers);
+
+		assertTrue(peers.nodes.isEmpty());
+		assertEquals(0, b.accepted.get());
+		assertEquals(2, collisions().size());
+
+		List<String> warn = skips("WARN");
+		List<String> info = skips("INFO");
+		assertEquals(1, warn.size(), warn.toString());
+		assertEquals(1, info.size(), info.toString());
+		assertNames(warn.get(0), SKIP + "127.0.0.1:" + b.port() + " of node BB9B", "BB9C", "static-map");
+		assertNames(info.get(0), SKIP + "127.0.0.1:" + b.port() + " of node BB9C", "BB9B", "static-map");
+	}
+
+	@Test
+	void hostnamesDifferingInCaseCollide() throws Exception {
+		FakeNode b = server("BB9B");
+		FakeNode a = server("BB9A", "[[BB9N,,[LocalHost:" + b.port() + "]],[BB9B,,[localhost:" + b.port() +
+			",127.0.0.1:" + b.port() + "]]]");
+		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
+
+		Peers peers = new Peers(16);
+		seed.refreshPeers(peers);
+		nodes.addAll(peers.nodes.values());
+
+		assertEquals(List.of("BB9B"), new ArrayList<>(peers.nodes.keySet()));
+		assertEquals(new Host("127.0.0.1", b.port()), peers.nodes.get("BB9B").getHost());
+		assertEquals(1, b.accepted.get());
+		assertEquals(1, collisions().size());
+		assertNames(collisions().get(0), "BB9N", "BB9B", "LocalHost:" + b.port(), "pass-through");
+		assertEquals(2, skips("INFO").size());
+	}
+
+	@Test
+	void connectSucceedsWhenCollisionLeavesSeedNode() throws Exception {
+		FakeNode a = server("BB9A", "[[BB9B,,[10.0.0.2:3000]]]");
+		cluster = new ClusterDefinition("127.0.0.1", a.port())
+			.failIfNotConnected(true)
+			.tendTimeout(1000)
+			.addressTranslator(new OneAddressTranslator(a.port()))
+			.withSystemSettings(builder -> builder.refresh(ops -> ops.tendInterval(Duration.ofSeconds(5))))
+			.connect();
+
+		Node[] list = cluster.getNodes();
+		assertEquals(1, list.length);
+		assertEquals("BB9A", list[0].getName());
+
+		List<String> collisions = new ArrayList<>();
+
+		for (String message : warnings()) {
+			if (message.startsWith("Error -26,")) {
+				collisions.add(message);
+			}
+		}
+		assertEquals(1, collisions.size(), warnings().toString());
+		assertNames(collisions.get(0), "BB9B", "BB9A", "127.0.0.1:" + a.port());
 	}
 
 	@Test
@@ -384,14 +514,18 @@ public class TranslationCollisionTest {
 
 	private Node node(ClusterDefinition def, FakeNode server) throws Exception {
 		cluster = def.connect();
-		clearWarnings();
+		clearLogs();
 		return node(server);
 	}
 
 	private Node node(FakeNode server) throws Exception {
+		return node(server.name, server);
+	}
+
+	private Node node(String name, FakeNode server) throws Exception {
 		InetSocketAddress address = new InetSocketAddress(InetAddress.getLoopbackAddress(), server.port());
 		NodeValidator nv = new NodeValidator();
-		nv.name = server.name;
+		nv.name = name;
 		nv.primaryHost = new Host("127.0.0.1", server.port());
 		nv.primaryAddress = address;
 		nv.primaryConn = new Connection(address, 1000, cluster);
@@ -402,31 +536,58 @@ public class TranslationCollisionTest {
 	}
 
 	/**
-	 * WARN messages logged on the test thread since the last {@link #clearWarnings()}.
+	 * INFO and WARN lines logged on the test thread since the last {@link #clearLogs()}, without
+	 * the {@code aerospike.cluster=...} key-value pair slf4j-simple puts before the message.
 	 */
-	private List<String> warnings() {
-		List<String> warnings = stderr.toString(StandardCharsets.UTF_8).lines()
-			.filter(line -> line.startsWith(warnPrefix))
-			.map(line -> line.substring(line.indexOf(" - ") + 3))
-			.toList();
-		return warnings.subList(Math.min(warningsCleared, warnings.size()), warnings.size());
+	private List<LogEntry> logs() {
+		List<LogEntry> logs = new ArrayList<>();
+
+		for (String line : stderr.toString(StandardCharsets.UTF_8).lines().toList()) {
+			if (! line.startsWith(threadPrefix)) {
+				continue;
+			}
+
+			String rest = line.substring(threadPrefix.length());
+			String level = rest.substring(0, rest.indexOf(' '));
+
+			if (level.equals("INFO") || level.equals("WARN")) {
+				String message = line.substring(line.indexOf(" - ") + 3)
+					.replaceFirst("^aerospike\\.cluster=\\S* ", "");
+				logs.add(new LogEntry(level, message));
+			}
+		}
+		return logs.subList(Math.min(logsCleared, logs.size()), logs.size());
 	}
 
-	private void clearWarnings() {
-		warningsCleared = 0;
-		warningsCleared = warnings().size();
+	private void clearLogs() {
+		logsCleared = 0;
+		logsCleared = logs().size();
+	}
+
+	private List<String> messages(String level) {
+		return logs().stream().filter(entry -> entry.level().equals(level)).map(LogEntry::message).toList();
+	}
+
+	private List<String> warnings() {
+		return messages("WARN");
 	}
 
 	private List<String> collisions() {
 		List<String> list = new ArrayList<>();
 
 		for (String message : warnings()) {
-			if (message.contains("to the same address")) {
+			if (message.startsWith("Error -26,")) {
 				list.add(message);
 			}
+			else {
+				assertTrue(message.startsWith(SKIP), message);
+			}
 		}
-		assertEquals(warnings(), list);
 		return list;
+	}
+
+	private List<String> skips(String level) {
+		return messages(level).stream().filter(message -> message.startsWith(SKIP)).toList();
 	}
 
 	private static void await(BooleanSupplier condition) throws InterruptedException {

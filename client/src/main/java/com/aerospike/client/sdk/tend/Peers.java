@@ -33,7 +33,6 @@ public final class Peers {
     public final HashSet<Node> removeNodes;
     public final Set<Node> nodesToRemove;
     private final HashSet<Host> invalidHosts;
-    public final HashMap<String,String> collided;
     public int refreshCount;
     public boolean genChanged;
     public boolean addressChanged;
@@ -44,7 +43,6 @@ public final class Peers {
         removeNodes = new HashSet<Node>(8);
         nodesToRemove = Collections.newSetFromMap(new IdentityHashMap<Node,Boolean>(8));
         invalidHosts = new HashSet<Host>(8);
-        collided = new HashMap<String,String>(8);
     }
 
     /**
@@ -65,10 +63,6 @@ public final class Peers {
 
     public int getInvalidCount() {
         return invalidHosts.size();
-    }
-
-    public HashMap<String, String> getCollided() {
-        return collided;
     }
 
     public void clusterInitError() {
