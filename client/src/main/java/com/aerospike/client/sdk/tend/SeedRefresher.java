@@ -89,13 +89,15 @@ public final class SeedRefresher {
 	    SeedCandidateProvider provider, ClusterDefinition def, DiscoverySettings ds,
 	    Host[] staticSeeds, Consumer<Host[]> publisher
 	) {
-	    this.provider = provider;
 		this.publisher = publisher;
         this.clusterName = def.getClusterName();
 		this.staticSeeds = staticSeeds.clone();
         this.mergePolicy = ds.getMergePolicy();
 		this.periodic = provider.needsPeriodicRefresh();
         this.threaded = periodic && ds.getExecutionMode() != DiscoveryExecutionMode.TEND;
+        this.provider = (provider instanceof DnsSeedCandidateProvider)?
+            ((DnsSeedCandidateProvider)provider).withModeDefault(threaded? DiscoveryExecutionMode.THREAD : DiscoveryExecutionMode.TEND) :
+            provider;
         this.refreshInterval = (int)ds.getRefreshInterval().toMillis();
         this.tendRefreshDeadline = (int)ds.getTendRefreshDeadline().toMillis();
         this.refreshTimeout = (int)ds.getRefreshTimeout().toMillis();

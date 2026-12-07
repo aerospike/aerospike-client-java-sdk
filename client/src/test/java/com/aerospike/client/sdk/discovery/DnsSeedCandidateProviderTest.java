@@ -161,7 +161,7 @@ public class DnsSeedCandidateProviderTest {
 		assertEquals(List.of(new Host("10.0.0.1", 3000)), provider.refreshSeedCandidates(CTX));
 		assertEquals(RecordType.A, provider.getRecordType());
 		assertEquals(DnsSeedCandidateProvider.DEFAULT_PORT, provider.getPort());
-		assertEquals(DnsSeedCandidateProvider.DEFAULT_TIMEOUT, provider.getTimeout());
+		assertEquals(DnsSeedCandidateProvider.DEFAULT_TEND_TIMEOUT, provider.getTimeout());
 		assertNull(provider.getTlsName());
 	}
 
