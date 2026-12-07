@@ -268,42 +268,149 @@ public class SeedCandidateProviderSpiTest {
 	}
 
 	@Test
-	void hostWithPortOutOfRangeIsDropped() {
-		Host low = new Host("10.0.0.1", 0);
+	void invalidPortFailsRefreshAndKeepsLastGood() {
 		Host min = new Host("10.0.0.2", 1);
-		Host high = new Host("10.0.0.3", 65536);
 		Host max = new Host("10.0.0.4", 65535);
-		TestSeedProvider provider = new TestSeedProvider(true, true, low, min, high, max);
+		TestSeedProvider provider = new TestSeedProvider(true, true, min, max);
 		AtomicReference<Host[]> snapshot = new AtomicReference<>();
 		SeedRefresher r = new SeedRefresher(provider, new ClusterDefinition(), discovery(SeedMergePolicy.REPLACE),
 			new Host[0], snapshot::set);
 
 		Host[] seeds = r.discover();
 		assertArrayEquals(new Host[] {min, max}, seeds);
+		snapshot.set(seeds);
 		r.start(seeds);
 
-		provider.result = call -> List.of(high, max, low);
-		r.tend(2, 250);
-		assertArrayEquals(new Host[] {max}, snapshot.get());
+		String prefix = "Seed candidate provider " + TestSeedProvider.class.getName() +
+			" returned invalid host at index ";
 
-		String prefix = "Seed candidate provider " + TestSeedProvider.class.getName() + " returned host ";
-		assertEquals(List.of(
-			prefix + "10.0.0.1 with port 0 outside 1-65535. Host dropped",
-			prefix + "10.0.0.3 with port 65536 outside 1-65535. Host dropped",
-			prefix + "10.0.0.3 with port 65536 outside 1-65535. Host dropped",
-			prefix + "10.0.0.1 with port 0 outside 1-65535. Host dropped"), warnings());
+		provider.result = call -> List.of(max, new Host("10.0.0.3", 65536), min);
+		r.tend(2, 250);
+		assertSame(seeds, snapshot.get());
+
+		provider.result = call -> List.of(min, max, new Host("10.0.0.1", 0));
+		r.tend(4, 250);
+		assertSame(seeds, snapshot.get());
+
+		List<String> warnings = warnings();
+		assertEquals(2, warnings.size(), warnings.toString());
+		assertTrue(warnings.get(0).startsWith("Seed candidate refresh failed: ") &&
+			warnings.get(0).contains(prefix + "1: host 10.0.0.3 65536 has port 65536 outside 1-65535"), warnings.get(0));
+		assertTrue(warnings.get(1).startsWith("Seed candidate refresh failed: ") &&
+			warnings.get(1).contains(prefix + "2: host 10.0.0.1 0 has port 0 outside 1-65535"), warnings.get(1));
+
+		provider.result = call -> List.of(max);
+		r.tend(6, 250);
+		assertArrayEquals(new Host[] {max}, snapshot.get());
 	}
 
 	@Test
-	void builtInProviderHostWithPortOutOfRangeIsDropped() {
-		Host valid = new Host("10.0.0.2", 3000);
-		SeedRefresher r = new SeedRefresher(new StaticSeedCandidateProvider(new Host("10.0.0.1", 65536), valid),
-			new ClusterDefinition(), discovery(SeedMergePolicy.DISCOVERY_ONLY), new Host[0], hosts -> {});
+	void emptyHostNameFailsRefreshAndKeepsLastGood() {
+		Host a = new Host("10.0.0.1", 3000);
+		Host b = new Host("10.0.0.2", 3000);
+		TestSeedProvider provider = new TestSeedProvider(true, true, a);
+		AtomicReference<Host[]> snapshot = new AtomicReference<>();
+		SeedRefresher r = new SeedRefresher(provider, new ClusterDefinition(), discovery(SeedMergePolicy.MERGE),
+			new Host[0], snapshot::set);
 
-		assertArrayEquals(new Host[] {valid}, r.discover());
-		assertEquals(List.of(
-			"Seed candidate provider static returned host 10.0.0.1 with port 65536 outside 1-65535. Host dropped"),
-			warnings());
+		Host[] seeds = r.discover();
+		snapshot.set(seeds);
+		r.start(seeds);
+
+		String prefix = "Seed candidate provider " + TestSeedProvider.class.getName() +
+			" returned invalid host at index ";
+
+		provider.result = call -> List.of(b, new Host("", 3000));
+		r.tend(2, 250);
+		assertSame(seeds, snapshot.get());
+
+		provider.result = call -> List.of(new Host(null, 3000), b);
+		r.tend(4, 250);
+		assertSame(seeds, snapshot.get());
+
+		provider.result = call -> {
+			List<Host> list = new ArrayList<>();
+			list.add(b);
+			list.add(null);
+			return list;
+		};
+		r.tend(6, 250);
+		assertSame(seeds, snapshot.get());
+
+		List<String> warnings = warnings();
+		assertEquals(3, warnings.size(), warnings.toString());
+		assertTrue(warnings.get(0).startsWith("Seed candidate refresh failed: ") &&
+			warnings.get(0).contains(prefix + "1: host  3000 has a null or empty name"), warnings.get(0));
+		assertTrue(warnings.get(1).startsWith("Seed candidate refresh failed: ") &&
+			warnings.get(1).contains(prefix + "0: host null 3000 has a null or empty name"), warnings.get(1));
+		assertTrue(warnings.get(2).startsWith("Seed candidate refresh failed: ") &&
+			warnings.get(2).contains(prefix + "1: host is null"), warnings.get(2));
+	}
+
+	@Test
+	void configuredSeedReturnedUnchangedIsAccepted() {
+		Host seed = new Host("10.0.1.1", 0);
+		Host a = new Host("10.0.0.1", 3000);
+		TestSeedProvider provider = new TestSeedProvider(true, true, seed, a);
+		AtomicReference<Host[]> snapshot = new AtomicReference<>();
+		SeedRefresher r = new SeedRefresher(provider, new ClusterDefinition(), discovery(SeedMergePolicy.REPLACE),
+			new Host[] {seed}, snapshot::set);
+
+		Host[] seeds = r.discover();
+		assertArrayEquals(new Host[] {seed, a}, seeds);
+		snapshot.set(seeds);
+		r.start(seeds);
+
+		provider.result = call -> List.of(a, seed);
+		r.tend(2, 250);
+		assertArrayEquals(new Host[] {a, seed}, snapshot.get());
+
+		provider.result = call -> List.of(a, new Host("10.0.1.1", "tls", 0));
+		r.tend(4, 250);
+		assertArrayEquals(new Host[] {a, seed}, snapshot.get());
+		assertEquals(0, warnings().size(), warnings().toString());
+
+		Host[] lastGood = snapshot.get();
+		provider.result = call -> List.of(a, new Host("10.0.1.2", 0));
+		r.tend(6, 250);
+		assertSame(lastGood, snapshot.get());
+
+		List<String> warnings = warnings();
+		assertEquals(1, warnings.size(), warnings.toString());
+		assertTrue(warnings.get(0).contains("returned invalid host at index 1: host 10.0.1.2 0"), warnings.get(0));
+	}
+
+	@Test
+	void invalidHostAtInitKeepsStaticSeeds() throws Exception {
+		for (SeedMergePolicy mergePolicy : SeedMergePolicy.values()) {
+			TestSeedProvider provider = new TestSeedProvider(false, true, new Host("10.0.0.1", 3000),
+				new Host("10.0.0.2", 70000));
+			stderr.reset();
+
+			try (Cluster cluster = definition(provider, builder -> builder.discovery(ops -> ops.mergePolicy(mergePolicy)),
+				DEAD_SEED).connect()) {
+				assertArrayEquals(new Host[] {DEAD_SEED}, seeds(cluster));
+				assertEquals(1, provider.calls.get());
+				assertTrue(warnings().stream().anyMatch(m ->
+					m.startsWith("Seed candidate provider " + TestSeedProvider.class.getName() + " failed") &&
+					m.contains("returned invalid host at index 1: host 10.0.0.2 70000 has port 70000 outside 1-65535")),
+					mergePolicy + " " + warnings());
+			}
+		}
+	}
+
+	@Test
+	void builtInProviderInvalidHostAtInitWithNoSeedFails() {
+		SeedRefresher r = new SeedRefresher(new StaticSeedCandidateProvider(new Host("10.0.0.2", 3000),
+			new Host("10.0.0.1", 65536)), new ClusterDefinition(), discovery(SeedMergePolicy.DISCOVERY_ONLY),
+			new Host[0], hosts -> {});
+
+		AerospikeException ae = assertThrows(AerospikeException.class, r::discover);
+		assertEquals(ResultCode.SEED_DISCOVERY_FAILED, ae.getResultCode());
+		assertTrue(ae.getMessage().contains("Seed candidate provider static returned invalid host at index 1: " +
+			"host 10.0.0.1 65536 has port 65536 outside 1-65535"), ae.getMessage());
+		assertTrue(warnings().stream().anyMatch(m ->
+			m.startsWith("Seed candidate provider static failed") && m.contains("at index 1")), warnings().toString());
 	}
 
 	@Test
