@@ -23,6 +23,12 @@ import com.aerospike.client.sdk.discovery.AwsCredentialChainTest;
 import com.aerospike.client.sdk.discovery.AwsEc2TagSeedCandidateProviderTest;
 import com.aerospike.client.sdk.discovery.AwsSigV4Test;
 import com.aerospike.client.sdk.discovery.DnsSeedCandidateProviderTest;
+import com.aerospike.client.sdk.discovery.L5DriverFailureTest;
+import com.aerospike.client.sdk.discovery.L5DriverLargeTest;
+import com.aerospike.client.sdk.discovery.L5DriverLogTest;
+import com.aerospike.client.sdk.discovery.L5DriverPortMapTest;
+import com.aerospike.client.sdk.discovery.L5DriverProbeTest;
+import com.aerospike.client.sdk.discovery.L5DriverTlsTest;
 import com.aerospike.client.sdk.discovery.NlbIdentifierTest;
 import com.aerospike.client.sdk.discovery.PassThroughAddressTranslatorNoIoTest;
 import com.aerospike.client.sdk.discovery.PassThroughAddressTranslatorTest;
@@ -39,6 +45,12 @@ import com.aerospike.client.sdk.discovery.TranslateLatencyTest;
     AwsEc2TagSeedCandidateProviderTest.class,
     AwsSigV4Test.class,
     DnsSeedCandidateProviderTest.class,
+    L5DriverFailureTest.class,
+    L5DriverLargeTest.class,
+    L5DriverLogTest.class,
+    L5DriverPortMapTest.class,
+    L5DriverProbeTest.class,
+    L5DriverTlsTest.class,
     NlbIdentifierTest.class,
     PassThroughAddressTranslatorNoIoTest.class,
     PassThroughAddressTranslatorTest.class,

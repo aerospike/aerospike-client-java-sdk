@@ -24,6 +24,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -31,12 +32,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.net.ssl.SSLContext;
+
 import com.aerospike.client.sdk.command.Buffer;
 
 /**
  * Single Aerospike node on a loopback port, for tests. Answers the info commands the cluster tend
  * needs, owning every partition of one namespace, and answers every data command with an empty
  * success. Data connections can be closed while idle, or on their next request, with FIN or RST.
+ * Optionally listens over TLS, answers info commands set with {@link #setInfo}, and leaves data
+ * commands unanswered.
  */
 public final class StubNodeServer implements AutoCloseable {
 	public static final String NAMESPACE = "test";
@@ -55,12 +60,15 @@ public final class StubNodeServer implements AutoCloseable {
 	private final AtomicInteger dataConnections = new AtomicInteger();
 	private final AtomicInteger dataRequests = new AtomicInteger();
 	private final List<Long> accepts = new CopyOnWriteArrayList<>();
+	private final Map<String,String> info = new ConcurrentHashMap<>();
+	private final List<String> commands = new CopyOnWriteArrayList<>();
 	private volatile String replicas;
 	private volatile String nodeName;
 	private volatile String peers = "1,3000,[]";
 	private volatile int peersGeneration = 1;
 	private volatile Close closeOnRequest;
 	private volatile boolean resetOnHeader;
+	private volatile boolean dropDataResponses;
 
 	public StubNodeServer() throws IOException {
 		this(InetAddress.getLoopbackAddress(), 0, "BB9000000000001");
@@ -70,10 +78,19 @@ public final class StubNodeServer implements AutoCloseable {
 	 * Node with the given name on the given local address and port. Port 0 picks a free port.
 	 */
 	public StubNodeServer(InetAddress address, int port, String nodeName) throws IOException {
+		this(address, port, nodeName, null);
+	}
+
+	/**
+	 * Node with the given name on the given local address and port, listening over TLS with the
+	 * given server context, or in the clear when it is null. Port 0 picks a free port.
+	 */
+	public StubNodeServer(InetAddress address, int port, String nodeName, SSLContext tls) throws IOException {
 		this.nodeName = nodeName;
 
 		setOwnsPartitions(true);
-		this.server = new ServerSocket(port, 64, address);
+		this.server = (tls == null)? new ServerSocket(port, 64, address) :
+			tls.getServerSocketFactory().createServerSocket(port, 64, address);
 
 		acceptThread = new Thread(this::accept, "stub-node-accept");
 		acceptThread.setDaemon(true);
@@ -89,6 +106,27 @@ public final class StubNodeServer implements AutoCloseable {
 	 */
 	public void setPeers(String peers) {
 		this.peers = peers;
+	}
+
+	/**
+	 * Answer the info command with the given value, in place of the built-in reply or "ok".
+	 */
+	public void setInfo(String command, String value) {
+		info.put(command, value);
+	}
+
+	/**
+	 * Info commands received, in order.
+	 */
+	public List<String> commands() {
+		return new ArrayList<>(commands);
+	}
+
+	/**
+	 * Read data commands without answering them, or answer them again.
+	 */
+	public void dropDataResponses(boolean drop) {
+		dropDataResponses = drop;
 	}
 
 	/**
@@ -246,6 +284,10 @@ public final class StubNodeServer implements AutoCloseable {
 						close(socket, close);
 						return;
 					}
+
+					if (dropDataResponses) {
+						continue;
+					}
 					body = new byte[22];
 					body[0] = 22;
 				}
@@ -269,6 +311,7 @@ public final class StubNodeServer implements AutoCloseable {
 
 		for (String command : new String(request, StandardCharsets.UTF_8).split("\n")) {
 			if (! command.isEmpty()) {
+				commands.add(command);
 				sb.append(command).append('\t').append(value(command)).append('\n');
 			}
 		}
@@ -276,6 +319,12 @@ public final class StubNodeServer implements AutoCloseable {
 	}
 
 	private String value(String command) {
+		String value = info.get(command);
+
+		if (value != null) {
+			return value;
+		}
+
 		switch (command) {
 		case "node":
 			return nodeName;
