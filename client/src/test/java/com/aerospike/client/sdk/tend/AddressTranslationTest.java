@@ -217,14 +217,20 @@ public class AddressTranslationTest {
 	}
 
 	@Test
-	void translatorExceptionPropagates() {
+	void translatorExceptionFailsNamingTranslator() {
 		IllegalStateException ise = new IllegalStateException("broken");
 		AddressTranslator translator = advertised -> {
 			throw ise;
 		};
 
-		assertSame(ise, assertThrows(IllegalStateException.class,
-			() -> tend.translate(translator, TranslationMissMode.STRICT, MISSED)));
+		for (TranslationMissMode mode : TranslationMissMode.values()) {
+			ClusterTend.TranslatorFailure tf = assertThrows(ClusterTend.TranslatorFailure.class,
+				() -> tend.translate(translator, mode, MISSED));
+
+			assertSame(ise, tf.getCause());
+			assertTrue(tf.getMessage().contains(translator.getClass().getName()), tf.getMessage());
+			assertTrue(tf.getMessage().contains("broken"), tf.getMessage());
+		}
 	}
 
 	@Test

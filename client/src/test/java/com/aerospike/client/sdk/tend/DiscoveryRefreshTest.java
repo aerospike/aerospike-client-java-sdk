@@ -217,7 +217,7 @@ public class DiscoveryRefreshTest {
 			SeedRefresher refresher = seedRefresher(cluster);
 			await(refresher::isTripped);
 			assertEquals(SeedRefresher.MAX_OVERRUNS, refresher.getOverrunCount());
-			assertArrayEquals(new Host[] {DEAD_SEED}, seeds(cluster));
+			assertArrayEquals(new Host[] {DEAD_SEED, REFRESHED}, seeds(cluster));
 
 			int calls = provider.calls.get();
 			ClusterTend tend = cluster.getClusterTend();

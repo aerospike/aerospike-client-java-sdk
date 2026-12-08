@@ -22,24 +22,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
 import com.aerospike.client.sdk.Cluster;
 import com.aerospike.client.sdk.ClusterDefinition;
 import com.aerospike.client.sdk.Host;
+import com.aerospike.client.sdk.discovery.AddressTranslator;
+import com.aerospike.client.sdk.discovery.Endpoint;
 import com.aerospike.client.sdk.discovery.TranslationMissMode;
 
 public class PeerParserTest {
 	private static final String PEERS = "peers-clear-std\t5,3000,[[BB9A,,[10.0.0.1:3001,10.0.0.9]],[BB9C,,[10.0.0.3]],[BB9B,,[10.0.0.2]]]\n";
 
 	private static List<Peer> parse(TranslationMissMode mode) throws Exception {
-		ClusterDefinition def = new ClusterDefinition("127.0.0.1", 1)
-			.failIfNotConnected(false)
-			.tendTimeout(100)
+		return parse(definition()
 			.ipMap(Map.of("10.0.0.1", "192.168.1.1", "10.0.0.2", "192.168.1.2"))
-			.withSystemSettings(builder -> builder.translation(ops -> ops.onMiss(mode)));
+			.withSystemSettings(builder -> builder.translation(ops -> ops.onMiss(mode))));
+	}
 
+	private static ClusterDefinition definition() {
+		return new ClusterDefinition("127.0.0.1", 1)
+			.failIfNotConnected(false)
+			.tendTimeout(100);
+	}
+
+	private static List<Peer> parse(ClusterDefinition def) throws Exception {
 		try (Cluster cluster = def.connect()) {
 			List<Peer> peers = new ArrayList<>();
 			PeerParser parser = PeerReply.parse(cluster, PEERS, peers);
@@ -68,6 +77,30 @@ public class PeerParserTest {
 		assertEquals(3, peers.size());
 		assertEquals(List.of(new Host("192.168.1.1", 3001), new Host("10.0.0.9", 3000)), peers.get(0).hosts);
 		assertEquals(List.of(new Host("10.0.0.3", 3000)), peers.get(1).hosts);
+		assertEquals(List.of(new Host("192.168.1.2", 3000)), peers.get(2).hosts);
+	}
+
+	@Test
+	void translatorFailureDropsOnlyFailedHost() throws Exception {
+		AddressTranslator translator = new AddressTranslator() {
+			@Override
+			public Optional<Host> translate(Endpoint advertised) {
+				switch (advertised.host) {
+				case "10.0.0.9":
+					throw new IllegalStateException("broken");
+				case "10.0.0.3":
+					return null;
+				default:
+					return Optional.of(new Host("192.168.1." + advertised.host.substring(7), advertised.port));
+				}
+			}
+		};
+
+		List<Peer> peers = parse(definition().addressTranslator(translator));
+
+		assertEquals(3, peers.size());
+		assertEquals(List.of(new Host("192.168.1.1", 3001)), peers.get(0).hosts);
+		assertTrue(peers.get(1).hosts.isEmpty());
 		assertEquals(List.of(new Host("192.168.1.2", 3000)), peers.get(2).hosts);
 	}
 }

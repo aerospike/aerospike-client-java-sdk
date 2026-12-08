@@ -61,6 +61,12 @@ import com.aerospike.client.sdk.util.Version;
 
 public class TranslationCollisionTest {
 	private static final String SKIP = "Skip address ";
+
+	/**
+	 * Start of a TRANSLATION_COLLISION message. The SDK's AerospikeException.getMessage() prints
+	 * more fields than the legacy "Error -26,0: ".
+	 */
+	private static final String ERROR_26 = "Error -26,0,0,0,0,0: ";
 	private final List<FakeNode> servers = new ArrayList<>();
 	private final List<Node> nodes = new ArrayList<>();
 	private Cluster cluster;
@@ -258,7 +264,7 @@ public class TranslationCollisionTest {
 			for (String message : collisions()) {
 				assertNames(message, "BB9N", "BB9L", "localhost:" + live.port(), "pass-through");
 			}
-			assertEquals(3, skips("INFO").size());
+			assertEquals(List.of(), skips("INFO"));
 			assertEquals(List.of(), skips("WARN"));
 		}
 		finally {
@@ -293,7 +299,7 @@ public class TranslationCollisionTest {
 	}
 
 	@Test
-	void addressAnsweringAsNewcomerIsSkippedAndNewcomerKept() throws Exception {
+	void addressOnNewcomerSocketCollidesAndNewcomerKept() throws Exception {
 		FakeNode b = server("BB9B");
 		FakeNode a = server("BB9A", "[[BB9B,,[127.0.0.1:" + b.port() + "]],[BB9N,,[localhost:" + b.port() + "]]]");
 		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
@@ -307,8 +313,7 @@ public class TranslationCollisionTest {
 		assertEquals(-1, seed.getPeersGeneration());
 		assertEquals(1, collisions().size());
 		assertNames(collisions().get(0), "BB9N", "BB9B", "localhost:" + b.port(), "pass-through");
-		assertEquals(1, skips("INFO").size());
-		assertNames(skips("INFO").get(0), "BB9N", "BB9B", "localhost:" + b.port());
+		assertEquals(List.of(), skips("INFO"));
 	}
 
 	@Test
@@ -344,10 +349,40 @@ public class TranslationCollisionTest {
 	}
 
 	@Test
-	void aliasAddressFirstThenOwnAddressPeerJoins() throws Exception {
+	void liveNodeSocketFirstStopsPeerAndOwnAddressIsNotTried() throws Exception {
 		FakeNode live = server("BB9L");
 		FakeNode p = server("BB9P");
 		FakeNode a = server("BB9A", "[[BB9P,,[localhost:" + live.port() + ",127.0.0.1:" + p.port() + "]]]");
+		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
+		Node liveNode = node(live);
+		HashMap<String,Node> nodesMap = nodesMap();
+		nodesMap.put(liveNode.getName(), liveNode);
+
+		try {
+			Peers peers = new Peers(16);
+			seed.refreshPeers(peers);
+			nodes.addAll(peers.nodes.values());
+
+			assertTrue(peers.nodes.isEmpty(), peers.nodes.keySet().toString());
+			assertSame(liveNode, nodesMap.get("BB9L"));
+			assertTrue(liveNode.isActive());
+			assertEquals(-1, seed.getPeersGeneration());
+			assertEquals(1, collisions().size());
+			assertNames(collisions().get(0), "left node BB9P", "localhost:" + live.port() + " is used by BB9L",
+				"Not tried: 127.0.0.1:" + p.port(), "pass-through");
+			assertEquals(List.of(), skips("INFO"));
+		}
+		finally {
+			nodesMap.remove(liveNode.getName());
+		}
+	}
+
+	@Test
+	void aliasOnAnotherSocketFirstThenOwnAddressPeerJoins() throws Exception {
+		FakeNode live = server("BB9L");
+		FakeNode alias = server("BB9L");
+		FakeNode p = server("BB9P");
+		FakeNode a = server("BB9A", "[[BB9P,,[localhost:" + alias.port() + ",127.0.0.1:" + p.port() + "]]]");
 		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
 		Node liveNode = node(live);
 		HashMap<String,Node> nodesMap = nodesMap();
@@ -365,7 +400,7 @@ public class TranslationCollisionTest {
 			assertEquals(5, seed.getPeersGeneration());
 			assertEquals(List.of(), warnings());
 			assertEquals(1, skips("INFO").size());
-			assertNames(skips("INFO").get(0), "BB9P", "BB9L", "localhost:" + live.port());
+			assertNames(skips("INFO").get(0), "BB9P", "BB9L", "localhost:" + alias.port());
 		}
 		finally {
 			nodesMap.remove(liveNode.getName());
@@ -471,6 +506,85 @@ public class TranslationCollisionTest {
 		assertEquals(ResultCode.TRANSLATION_COLLISION, tc.getResultCode());
 		assertFalse(tc.getInDoubt());
 		assertNames(tc.getMessage(), "BB9B", "BB9C", "127.0.0.1:3000", "static-map");
+	}
+
+	@Test
+	void messageWithOneSharedAddress() {
+		AerospikeException.TranslationCollision tc = new AerospikeException.TranslationCollision(
+			"BB9A", "BB9B", new Host("h1", 3000), "static-map");
+
+		assertEquals(ERROR_26 + "Address translator static-map left node BB9A with no address of its own: " +
+			"h1:3000 is used by BB9B. Give each node its own reachable address or mapping", tc.getMessage());
+	}
+
+	@Test
+	void messageListsAddressesNotTried() {
+		AerospikeException.TranslationCollision tc = new AerospikeException.TranslationCollision(
+			"BB9A", List.of(new Host("h1", 3000)), List.of("BB9B"),
+			List.of(new Host("own.example.com", 3000), new Host("10.0.0.9", 3000)), "static-map");
+
+		assertEquals(ERROR_26 + "Address translator static-map left node BB9A with no address of its own: " +
+			"h1:3000 is used by BB9B. Not tried: own.example.com:3000, 10.0.0.9:3000. " +
+			"Give each node its own reachable address or mapping", tc.getMessage());
+	}
+
+	@Test
+	void messageListsTwoSharedAddressesWithDifferentOwners() throws Exception {
+		FakeNode a = server("BB9A", "[[BB9P,,[10.0.0.1:3000,10.0.0.2:3000]],[BB9B,,[10.0.0.1:3000]]," +
+			"[BB9D,,[10.0.0.2:3000]]]");
+		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
+
+		Peers peers = new Peers(16);
+		seed.refreshPeers(peers);
+
+		assertTrue(peers.nodes.isEmpty());
+		assertEquals(3, collisions().size());
+		assertEquals(ERROR_26 + "Address translator pass-through left node BB9P with no address of its own: " +
+			"10.0.0.1:3000 is used by BB9B, 10.0.0.2:3000 is used by BB9D. " +
+			"Give each node its own reachable address or mapping", collisions().get(0));
+		assertNames(collisions().get(1), "node BB9B", "10.0.0.1:3000 is used by BB9P");
+		assertNames(collisions().get(2), "node BB9D", "10.0.0.2:3000 is used by BB9P");
+	}
+
+	@Test
+	void messageListsThreeSharedAddressesAndCountsTheRest() throws Exception {
+		StringBuilder reply = new StringBuilder("[[BB9P,,[");
+
+		for (int i = 1; i <= 5; i++) {
+			reply.append((i > 1)? "," : "").append("10.0.0.").append(i).append(":3000");
+		}
+		reply.append("]]");
+
+		for (int i = 1; i <= 5; i++) {
+			reply.append(",[BB9").append(i).append(",,[10.0.0.").append(i).append(":3000]]");
+		}
+		reply.append(']');
+
+		FakeNode a = server("BB9A", reply.toString());
+		Node seed = node(definition().addressTranslator(PassThroughAddressTranslator.INSTANCE), a);
+
+		Peers peers = new Peers(16);
+		seed.refreshPeers(peers);
+
+		assertTrue(peers.nodes.isEmpty());
+		assertEquals(6, collisions().size());
+		assertEquals(ERROR_26 + "Address translator pass-through left node BB9P with no address of its own: " +
+			"10.0.0.1:3000 is used by BB91, 10.0.0.2:3000 is used by BB92, 10.0.0.3:3000 is used by BB93 and 2 more. " +
+			"Give each node its own reachable address or mapping", collisions().get(0));
+	}
+
+	@Test
+	void defaultTranslatorIsNamedStaticMap() throws Exception {
+		FakeNode a = server("BB9A", "[[BB9B,,[10.0.0.2:3000]],[BB9C,,[10.0.0.2:3000]]]");
+		Node seed = node(definition(), a);
+
+		Peers peers = new Peers(16);
+		seed.refreshPeers(peers);
+
+		assertTrue(peers.nodes.isEmpty());
+		assertEquals(2, collisions().size());
+		assertEquals(ERROR_26 + "Address translator static-map left node BB9B with no address of its own: " +
+			"10.0.0.2:3000 is used by BB9C. Give each node its own reachable address or mapping", collisions().get(0));
 	}
 
 	private static void assertNoSharedName(HashMap<String,Node> nodesMap, Peers peers) {

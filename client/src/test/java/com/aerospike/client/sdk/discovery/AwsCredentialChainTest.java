@@ -298,7 +298,7 @@ public class AwsCredentialChainTest {
 	@Test
 	void noSourceFound() {
 		env.set("AWS_EC2_METADATA_DISABLED", "true");
-		AerospikeException ae = assertThrows(AerospikeException.class, () -> provider().refreshSeedCandidates(INIT));
+		AerospikeException ae = assertThrows(SeedCandidateException.class, () -> provider().refreshSeedCandidates(INIT));
 		assertTrue(ae.getMessage().contains("no AWS credentials found"), ae.getMessage());
 		assertEquals(0, stub.requests().size());
 	}
@@ -385,13 +385,13 @@ public class AwsCredentialChainTest {
 	@Test
 	void hookFailure() {
 		AwsEc2TagSeedCandidateProvider provider = provider(aws -> aws.credentialsHook(() -> null));
-		AerospikeException ae = assertThrows(AerospikeException.class, () -> provider.refreshSeedCandidates(INIT));
+		AerospikeException ae = assertThrows(SeedCandidateException.class, () -> provider.refreshSeedCandidates(INIT));
 		assertTrue(ae.getMessage().contains("credentials hook returned null"), ae.getMessage());
 
 		AwsEc2TagSeedCandidateProvider throwing = provider(aws -> aws.credentialsHook(() -> {
 			throw new IllegalStateException(SECRET);
 		}));
-		ae = assertThrows(AerospikeException.class, () -> throwing.refreshSeedCandidates(INIT));
+		ae = assertThrows(SeedCandidateException.class, () -> throwing.refreshSeedCandidates(INIT));
 		assertTrue(ae.getMessage().contains("credentials hook failed: java.lang.IllegalStateException"), ae.getMessage());
 		assertNoSecret(ae.getMessage(), "");
 	}

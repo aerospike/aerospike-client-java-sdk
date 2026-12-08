@@ -51,6 +51,7 @@ import com.aerospike.client.sdk.SystemSettings;
 import com.aerospike.client.sdk.discovery.DiscoveryExecutionMode;
 import com.aerospike.client.sdk.discovery.DiscoverySettings;
 import com.aerospike.client.sdk.discovery.SeedCandidateContext;
+import com.aerospike.client.sdk.discovery.SeedCandidateException;
 import com.aerospike.client.sdk.discovery.SeedCandidateProvider;
 import com.aerospike.client.sdk.discovery.SeedMergePolicy;
 import com.aerospike.client.sdk.discovery.StaticSeedCandidateProvider;
@@ -196,11 +197,72 @@ public class SeedCandidateProviderSpiTest {
 	}
 
 	@Test
-	void emptyResultWithNoSeedIsNotDiscoveryFailure() throws Exception {
+	void seedCandidateExceptionIsHandledAsProviderFailure() throws Exception {
+		Provider provider = new Provider(false);
+		SeedCandidateException error = new SeedCandidateException("credentials rejected");
+		provider.refreshError = error;
+
+		AerospikeException ae = assertThrows(AerospikeException.class, () -> definition(provider).connect());
+
+		assertEquals(ResultCode.SEED_DISCOVERY_FAILED, ae.getResultCode());
+		assertTrue(ae.getMessage().contains("credentials rejected"), ae.getMessage());
+		assertSame(error, ae.getCause());
+
+		TestSeedProvider periodic = new TestSeedProvider(true, true, OTHER_SEED);
+		AtomicReference<Host[]> snapshot = new AtomicReference<>();
+		SeedRefresher r = new SeedRefresher(periodic, new ClusterDefinition(), discovery(SeedMergePolicy.MERGE),
+			new Host[] {DEAD_SEED}, snapshot::set);
+		snapshot.set(r.discover());
+		r.start();
+		Host[] seeds = snapshot.get();
+
+		periodic.error = new SeedCandidateException("API down");
+		r.tend(2, 250);
+
+		assertSame(seeds, snapshot.get());
+		assertTrue(warnings().stream().anyMatch(m -> m.contains("API down")), warnings().toString());
+	}
+
+	@Test
+	void emptyResultWithNoSeedIsDiscoveryFailure() {
 		Provider provider = new Provider(false);
 
-		try (Cluster cluster = definition(provider).connect()) {
-			assertEquals(0, seeds(cluster).length);
+		AerospikeException ae = assertThrows(AerospikeException.class, () -> definition(provider).connect());
+
+		assertEquals(ResultCode.SEED_DISCOVERY_FAILED, ae.getResultCode());
+
+		for (String part : new String[] {Provider.class.getName(), "returned no hosts", "Merge policy: merge",
+			"configured seeds: 0"}) {
+			assertTrue(ae.getMessage().contains(part), ae.getMessage());
+		}
+		assertEquals(1, provider.closes.get());
+	}
+
+	@Test
+	void emptyResultWithSeedLeftByMergePolicyIsNotDiscoveryFailure() throws Exception {
+		for (SeedMergePolicy mergePolicy : SeedMergePolicy.values()) {
+			Provider provider = new Provider(false);
+
+			try (Cluster cluster = definition(provider, builder -> builder.discovery(ops -> ops.mergePolicy(mergePolicy)),
+				DEAD_SEED).connect()) {
+				assertArrayEquals(new Host[] {DEAD_SEED}, seeds(cluster), mergePolicy.toString());
+			}
+		}
+	}
+
+	@Test
+	void providerFailureMessageNamesMergePolicyAndSeedCount() {
+		Provider provider = new Provider(false);
+		provider.refreshError = new IllegalStateException("cloud API down");
+
+		AerospikeException ae = assertThrows(AerospikeException.class, () -> definition(provider,
+			builder -> builder.discovery(ops -> ops.mergePolicy(SeedMergePolicy.DISCOVERY_ONLY))).connect());
+
+		assertEquals(ResultCode.SEED_DISCOVERY_FAILED, ae.getResultCode());
+
+		for (String part : new String[] {Provider.class.getName(), "cloud API down", "Merge policy: discovery_only",
+			"configured seeds: 0"}) {
+			assertTrue(ae.getMessage().contains(part), ae.getMessage());
 		}
 	}
 

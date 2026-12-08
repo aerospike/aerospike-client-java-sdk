@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.BindException;
 import java.net.InetAddress;
@@ -42,6 +43,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,8 +60,9 @@ import com.aerospike.client.sdk.discovery.GuardedResolverProvider;
 import com.aerospike.client.sdk.policy.Behavior;
 
 /**
- * A node on a hostname with several addresses moves to another address of the hostname once it has
- * failed three tends in a row, trying one address per tend.
+ * A node on a hostname moves to another address of the hostname once it has failed three tends in a
+ * row, trying one address per tend. A hostname that now resolves to a single other address supplies
+ * that address.
  */
 public class HostnameAddressMoveTest {
 	private static final int TEND_INTERVAL = 250;
@@ -67,6 +70,7 @@ public class HostnameAddressMoveTest {
 	private static final long MARGIN = 150;
 	private static final String A = "BB9A000000000001";
 	private static final String B = "BB9B000000000001";
+	private static final String C = "BB9C000000000001";
 
 	private static InetAddress first;
 	private static InetAddress second;
@@ -84,6 +88,7 @@ public class HostnameAddressMoveTest {
 	private final ByteArrayOutputStream stderr = new ByteArrayOutputStream();
 	private PrintStream originalErr;
 	private Sampler sampler;
+	private StubNodeServer[][] zone;
 
 	private enum Other {
 		DIFFERENT_NAME, IP_LITERAL, SINGLE_ADDRESS, NO_FAILURES
@@ -224,6 +229,157 @@ public class HostnameAddressMoveTest {
 		assertNotNull(read(cluster));
 		assertEquals(0, sampler.stop());
 		assertEquals(names.length, moves().size());
+	}
+
+	@Test
+	void nodesUnlistedByLiveNodeMoveBeforeRemoval() throws Exception {
+		String[] names = {A, B, C};
+		Cluster cluster = cutZone(names);
+
+		for (int i = 1; i <= 3; i++) {
+			tend(cluster);
+
+			for (String name : names) {
+				assertTrue(onAddress(cluster, name, first), "tend " + i + ' ' + name);
+			}
+		}
+		assertEquals(List.of(), moves());
+
+		tend(cluster);
+		assertTrue(onAddress(cluster, A, second));
+		assertTrue(onAddress(cluster, B, second));
+		assertTrue(onAddress(cluster, C, first));
+
+		for (int i = 1; i <= 3; i++) {
+			tend(cluster);
+			assertEquals(names.length, cluster.getNodes().length, "tend " + i + " after move");
+		}
+
+		for (int i = 0; i < names.length; i++) {
+			assertTrue(ownsRange(cluster, names[i], i == 2 ? first : second, i), names[i]);
+		}
+		assertEquals(2, moves().size(), moves().toString());
+	}
+
+	@Test
+	void unlistedNodeRemovedOnceCandidatesExhausted() throws Exception {
+		String[] names = {A, B, C};
+		Cluster cluster = cutZone(names);
+
+		zone[0][1].close();
+		zone[1][1].close();
+
+		for (int i = 1; i <= 3; i++) {
+			tend(cluster);
+			assertTrue(onAddress(cluster, A, first), "tend " + i);
+			assertTrue(onAddress(cluster, B, first), "tend " + i);
+		}
+
+		tend(cluster);
+		assertNull(node(cluster, A));
+		assertNull(node(cluster, B));
+		assertTrue(onAddress(cluster, C, first));
+		assertEquals(List.of(), moves());
+	}
+
+	/**
+	 * Nodes on one port each of the first address of a hostname that also resolves to an address
+	 * where nothing listens and to the second address. The first address then stops answering for
+	 * every node but the last, which also stops listing the others as peers.
+	 */
+	private Cluster cutZone(String[] names) throws Exception {
+		InetAddress dead = unbound();
+		String hostname = hostname("cut", first, dead, second);
+		int[] ports = new int[names.length];
+		StubNodeServer[][] pairs = new StubNodeServer[names.length][];
+		zone = pairs;
+
+		for (int i = 0; i < names.length; i++) {
+			pairs[i] = pair(names[i], names[i]);
+			ports[i] = pairs[i][0].port();
+
+			for (StubNodeServer server : pairs[i]) {
+				server.setOwnsPartitions(range(i), range(i + 1));
+			}
+		}
+
+		for (int i = 0; i < names.length; i++) {
+			StringBuilder sb = new StringBuilder("1,3000,[");
+
+			for (int j = 0; j < names.length; j++) {
+				if (j != i) {
+					if (sb.charAt(sb.length() - 1) == ']') {
+						sb.append(',');
+					}
+					sb.append('[').append(names[j]).append(",,[").append(hostname).append(':').append(ports[j]).append("]]");
+				}
+			}
+			sb.append(']');
+
+			for (StubNodeServer server : pairs[i]) {
+				server.setPeers(sb.toString());
+			}
+		}
+
+		Cluster cluster = drivenCluster(definition(), hostname, ports[0]);
+		tend(cluster);
+		assertEquals(names.length, cluster.getNodes().length);
+
+		for (int i = 0; i < names.length; i++) {
+			assertTrue(ownsRange(cluster, names[i], first, i), names[i]);
+		}
+
+		int last = names.length - 1;
+
+		for (int i = 0; i < last; i++) {
+			pairs[i][0].close();
+		}
+		pairs[last][0].setPeers("1,3000,[]");
+		pairs[last][0].setPeersGeneration(2);
+		return cluster;
+	}
+
+	private static int range(int i) {
+		return Math.min(4096, i * 1366);
+	}
+
+	private static boolean ownsRange(Cluster cluster, String name, InetAddress address, int i) {
+		Partitions partitions = cluster.getPartitionMap().get(StubNodeServer.NAMESPACE);
+
+		if (partitions == null) {
+			return false;
+		}
+
+		AtomicReferenceArray<Node> master = partitions.replicas[0];
+
+		for (int p = range(i); p < range(i + 1); p++) {
+			Node node = master.get(p);
+
+			if (node == null || ! node.isActive() || ! node.getName().equals(name) ||
+				! node.getAddress().getAddress().equals(address)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Local address other than the first and the second on which nothing listens.
+	 */
+	private static InetAddress unbound() {
+		for (String candidate : new String[] {"127.0.0.3", "::1", "fe80::1%lo0", "fe80::1%lo"}) {
+			try {
+				InetAddress address = InetAddress.getByName(candidate);
+
+				if (! address.equals(first) && ! address.equals(second) && canBind(address)) {
+					return address;
+				}
+			}
+			catch (IOException ioe) {
+			}
+		}
+		assumeTrue(false, "No third local address can be bound");
+		return null;
 	}
 
 	@Test
@@ -516,6 +672,108 @@ public class HostnameAddressMoveTest {
 		}
 		assertEquals(0, other.connections());
 		assertEquals(List.of(), moves());
+	}
+
+	@Test
+	void singleAddressHostnameMovesToNewAddress() throws Exception {
+		String hostname = hostname("renumbered", first);
+		StubNodeServer[] pair = pair(A, A);
+		StubNodeServer dead = pair[0];
+		StubNodeServer moved = pair[1];
+		int port = dead.port();
+
+		Cluster cluster = drivenCluster(definition(), hostname, port);
+		Node node = node(cluster, A);
+		assertEquals(first, node.getAddress().getAddress());
+
+		dead.close();
+		GuardedResolverProvider.register(hostname, second);
+
+		for (int i = 1; i <= 6 && node(cluster, A) == node; i++) {
+			tend(cluster);
+		}
+
+		Node replacement = node(cluster, A);
+		assertNotNull(replacement);
+		assertEquals(second, replacement.getAddress().getAddress());
+		assertFalse(node.isActive());
+		assertEquals(1, cluster.getNodes().length);
+		assertTrue(moved.connections() > 0);
+		assertEquals(List.of("Move node " + A + ' ' + hostname + " from 127.0.0.1 " + port + " to " +
+			replacement.getHost()), moves());
+	}
+
+	@Test
+	void replacedNodeAndReplacementNeverShareNodes() throws Exception {
+		String hostname = hostname("one-name", first, second);
+		StubNodeServer dead = pair(A, A)[0];
+		int port = dead.port();
+
+		Cluster cluster = drivenCluster(definition(), hostname, port);
+		Node node = node(cluster, A);
+		List<String> duplicates = new ArrayList<>();
+
+		// The legacy test checked the node array from a Log callback, which runs as the message is
+		// logged. Check it as each line reaches System.err, still kept for moves().
+		System.setErr(new PrintStream(new LineCallback(stderr, line -> {
+			String message = message(line);
+
+			if (message.startsWith("Add node ") || message.startsWith("Remove node ") || message.startsWith("Move node ")) {
+				Set<String> names = new HashSet<>();
+
+				for (Node n : cluster.getNodes()) {
+					if (! names.add(n.getName())) {
+						duplicates.add(message + ": " + List.of(cluster.getNodes()));
+					}
+				}
+			}
+		}), true, StandardCharsets.UTF_8));
+
+		dead.close();
+
+		for (int i = 1; i <= 6 && node(cluster, A) == node; i++) {
+			tend(cluster);
+		}
+
+		assertEquals(second, node(cluster, A).getAddress().getAddress());
+		assertEquals(1, cluster.getNodes().length);
+		assertEquals(List.of(), duplicates);
+	}
+
+	/**
+	 * Message of an slf4j-simple line, without the {@code aerospike.cluster=...} key-value pair.
+	 */
+	private static String message(String line) {
+		int i = line.indexOf(" - ");
+		return (i < 0)? line : line.substring(i + 3).replaceFirst("^aerospike\\.cluster=\\S* ", "");
+	}
+
+	/**
+	 * Copy every byte to {@code out} and pass each complete line to {@code callback} on the thread
+	 * that logged it.
+	 */
+	private static final class LineCallback extends OutputStream {
+		private final OutputStream out;
+		private final Consumer<String> callback;
+		private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+
+		LineCallback(OutputStream out, Consumer<String> callback) {
+			this.out = out;
+			this.callback = callback;
+		}
+
+		@Override
+		public synchronized void write(int b) throws IOException {
+			out.write(b);
+
+			if (b == '\n') {
+				callback.accept(line.toString(StandardCharsets.UTF_8));
+				line.reset();
+			}
+			else {
+				line.write(b);
+			}
+		}
 	}
 
 	@Test

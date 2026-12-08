@@ -39,15 +39,17 @@ import com.aerospike.client.sdk.AerospikeException;
 import com.aerospike.client.sdk.Cluster;
 import com.aerospike.client.sdk.ClusterDefinition;
 import com.aerospike.client.sdk.Host;
+import com.aerospike.client.sdk.Node;
 import com.aerospike.client.sdk.discovery.GuardedResolverProvider;
 
 /**
- * Peer validation of a host name that resolves to several addresses starts a connect to one address
- * at a time, 100 ms apart, and validates the first that completes.
+ * Seed and peer validation of a host name that resolves to several addresses starts a connect to one
+ * address at a time, 250 ms apart or at once when the previous connect fails, and validates the first
+ * that completes. Each connect has the full connect timeout.
  */
 public class StaggeredConnectTest {
 	private static final String NODE = "BB9D000000000001";
-	private static final long STAGGER = 100;
+	private static final long STAGGER = 250;
 	private static final long MARGIN = 250;
 
 	private InetAddress first;
@@ -101,7 +103,7 @@ public class StaggeredConnectTest {
 
 	@Test
 	void hungAddressDelaysNextByStagger() throws Throwable {
-		Cluster cluster = cluster(3000, 250);
+		Cluster cluster = cluster(3000, 1000);
 		int port = freePort();
 		InetAddress hung = hung(second, "192.0.2.1", port);
 		StubNodeServer live = server(first, port, NODE);
@@ -113,14 +115,14 @@ public class StaggeredConnectTest {
 		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
 
 		assertTrue(started >= STAGGER && started < STAGGER + MARGIN, "second address started at " + started + "ms");
-		assertTrue(elapsed < 250 + MARGIN, "validateNode took " + elapsed + "ms");
+		assertTrue(elapsed < STAGGER + MARGIN, "validateNode took " + elapsed + "ms");
 		assertEquals(NODE, nv.name);
 		assertEquals(first, nv.primaryAddress.getAddress());
 	}
 
 	@Test
-	void everyAddressStartsWithinBound() throws Throwable {
-		Cluster cluster = cluster(200, 1000);
+	void delayIsNotDividedBetweenAddresses() throws Throwable {
+		Cluster cluster = cluster(3000, 1000);
 		int port = freePort();
 		InetAddress hung1 = hung(second, "192.0.2.1", port);
 		InetAddress hung2 = hung(InetAddress.getByName("127.0.0.3"), "192.0.2.2", port);
@@ -132,9 +134,28 @@ public class StaggeredConnectTest {
 		validate(nv, cluster, new Host(hostname, port));
 		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
 
-		// The delay is 200 / 3 ms, so the third address starts after two delays and before the bound.
-		assertTrue(started >= 2 * (200 / 3) && started < 200, "third address started at " + started + "ms");
+		assertTrue(started >= 2 * STAGGER && started < 2 * STAGGER + MARGIN, "third address started at " + started + "ms");
 		assertEquals(first, nv.primaryAddress.getAddress());
+	}
+
+	@Test
+	void seedWithSeveralAddressesConnectsStaggered() throws Throwable {
+		Cluster cluster = cluster(3000, 1000);
+		int port = freePort();
+		InetAddress hung = hung(second, "192.0.2.1", port);
+		StubNodeServer live = server(first, port, NODE);
+		String hostname = hostname("seed", hung, first);
+
+		long begin = System.nanoTime();
+		Node node = new NodeValidator().seedNode(cluster, new Host(hostname, port), null);
+		long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
+		node.close();
+
+		assertTrue(started >= STAGGER && started < STAGGER + MARGIN, "second address started at " + started + "ms");
+		assertTrue(elapsed < STAGGER + MARGIN, "seedNode took " + elapsed + "ms");
+		assertEquals(NODE, node.getName());
+		assertEquals(first, node.getAddress().getAddress());
 	}
 
 	@Test
@@ -154,8 +175,8 @@ public class StaggeredConnectTest {
 	}
 
 	@Test
-	void everyAddressHungFailsWithinBound() throws Throwable {
-		Cluster cluster = cluster(3000, 250);
+	void everyAddressHungFailsWhenLastConnectTimesOut() throws Throwable {
+		Cluster cluster = cluster(300, 2000);
 		int port = freePort();
 		String hostname = hostname("dead", hung(first, "192.0.2.1", port), hung(second, "192.0.2.2", port));
 
@@ -167,10 +188,12 @@ public class StaggeredConnectTest {
 		}
 		catch (AerospikeException.Connection e) {
 			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-			assertTrue(elapsed < 250 + MARGIN, "validateNode took " + elapsed + "ms");
+			// The second connect starts after the stagger delay and has the full timeout.
+			assertTrue(elapsed >= STAGGER + 300 - 50 && elapsed < STAGGER + 300 + MARGIN,
+				"validateNode took " + elapsed + "ms");
 			assertTrue(e.getMessage().contains(hostname + ' ' + port), e.getMessage());
 			assertTrue(e.getMessage().contains("2 addresses"), e.getMessage());
-			assertTrue(e.getMessage().contains("250ms"), e.getMessage());
+			assertTrue(e.getMessage().contains("300ms"), e.getMessage());
 		}
 	}
 
@@ -246,8 +269,8 @@ public class StaggeredConnectTest {
 	}
 
 	@Test
-	void timeoutBelowTendIntervalBoundsWait() throws Throwable {
-		Cluster cluster = cluster(400, 1000);
+	void connectTimeoutIsNotSplitBetweenAddresses() throws Throwable {
+		Cluster cluster = cluster(400, 2000);
 		int port = freePort();
 		String hostname = hostname("timeout", hung(first, "192.0.2.1", port), hung(second, "192.0.2.2", port));
 
@@ -259,8 +282,28 @@ public class StaggeredConnectTest {
 		}
 		catch (AerospikeException.Connection e) {
 			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-			assertTrue(elapsed >= 400 - 50 && elapsed < 400 + MARGIN, "validateNode took " + elapsed + "ms");
+			assertTrue(elapsed >= STAGGER + 400 - 50 && elapsed < STAGGER + 400 + MARGIN,
+				"validateNode took " + elapsed + "ms");
 			assertTrue(e.getMessage().contains("400ms"), e.getMessage());
+		}
+	}
+
+	@Test
+	void connectsEndByTheTendInterval() throws Throwable {
+		Cluster cluster = cluster(1000, 400);
+		int port = freePort();
+		String hostname = hostname("bound", hung(first, "192.0.2.1", port), hung(second, "192.0.2.2", port));
+
+		long begin = System.nanoTime();
+
+		try {
+			new NodeValidator().validateNode(cluster, new Host(hostname, port));
+			fail("validateNode succeeded");
+		}
+		catch (AerospikeException.Connection e) {
+			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+			assertTrue(elapsed >= 400 - 50 && elapsed < 400 + MARGIN, "validateNode took " + elapsed + "ms");
+			assertTrue(e.getMessage().contains("tend interval 400ms"), e.getMessage());
 		}
 	}
 

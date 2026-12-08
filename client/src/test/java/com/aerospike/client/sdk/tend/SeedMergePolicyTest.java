@@ -194,7 +194,7 @@ public class SeedMergePolicyTest {
 	}
 
 	@Test
-	void failedOrOverrunRefreshKeepsSnapshotAndEmptyRefreshIsMerged() {
+	void failedRefreshKeepsSnapshotAndLateOrEmptyRefreshIsMerged() {
 		for (SeedMergePolicy mergePolicy : SeedMergePolicy.values()) {
 			for (Host[] staticSeeds : new Host[][] {STATIC, EMPTY}) {
 				TestSeedProvider provider = new TestSeedProvider(true, true, D1);
@@ -217,31 +217,41 @@ public class SeedMergePolicyTest {
 				provider.result = call -> List.of();
 				provider.sleepMillis = 40;
 				r.tend(4, 1000);
-				assertSame(previous, snapshot.get(), label);
-				assertTrue(snapshot.get().length > 0, label);
+				assertEquals(1, r.getOverrunCount(), label);
+				assertArrayEquals((mergePolicy == SeedMergePolicy.REPLACE)? EMPTY : staticSeeds, snapshot.get(), label);
 
 				provider.sleepMillis = 0;
+				provider.result = call -> List.of(D1);
 				r.tend(5, 1000);
+				assertTrue(snapshot.get().length > 0, label);
+
+				provider.result = call -> List.of();
+				r.tend(6, 1000);
 				assertArrayEquals((mergePolicy == SeedMergePolicy.REPLACE)? EMPTY : staticSeeds, snapshot.get(), label);
 			}
 		}
 	}
 
 	@Test
-	void tripRestoresMergedInitSnapshot() {
+	void tripKeepsLastPublishedSnapshot() {
 		for (SeedMergePolicy mergePolicy : SeedMergePolicy.values()) {
 			TestSeedProvider provider = new TestSeedProvider(true, true, D2);
 			SeedRefresher r = create(mergePolicy, provider, STATIC);
-			Host[] initSeeds = init(r, new Host[] {D1});
+			init(r, new Host[] {D1});
 
 			r.tend(1, 1000);
 			provider.sleepMillis = 40;
+			provider.result = call -> List.of(D1);
 
 			for (int i = 1; i <= SeedRefresher.MAX_OVERRUNS; i++) {
 				r.tend(1 + i, 1000);
 			}
 			assertTrue(r.isTripped());
-			assertSame(initSeeds, snapshot.get(), mergePolicy.toString());
+			Host[] published = snapshot.get();
+			assertArrayEquals(r.merge(new Host[] {D1}, false), published, mergePolicy.toString());
+
+			r.tend(10, 1000);
+			assertSame(published, snapshot.get(), mergePolicy.toString());
 		}
 		assertArrayEquals(new Host[] {D1}, snapshot.get());
 	}
@@ -298,7 +308,7 @@ public class SeedMergePolicyTest {
 	}
 
 	@Test
-	void clusterTripRestoresMergedInitSnapshot() throws Exception {
+	void clusterTripKeepsLastPublishedSnapshot() throws Exception {
 		Host deadSeed = new Host("127.0.0.1", 1);
 		Host initDiscovered = new Host("127.0.0.1", 2);
 		Host refreshed = new Host("127.0.0.1", 3);
@@ -322,7 +332,7 @@ public class SeedMergePolicyTest {
 			provider.sleepMillis = 100;
 			SeedRefresher refresher = seedRefresher(cluster);
 			await(refresher::isTripped);
-			assertArrayEquals(new Host[] {deadSeed, initDiscovered}, seeds(cluster));
+			assertArrayEquals(new Host[] {deadSeed, refreshed}, seeds(cluster));
 		}
 	}
 

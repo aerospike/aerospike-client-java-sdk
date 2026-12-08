@@ -158,6 +158,21 @@ public class DnsSeedRefresherTest {
 	}
 
 	@Test
+	void defaultTimeoutFollowsExecutionMode() {
+		DiscoverySettings tend = settings(ops -> {}).getDiscovery();
+		new SeedRefresher(provider(0), DEF, tend, snapshot::set).validate(1000);
+
+		DiscoverySettings thread = settings(ops -> ops
+			.executionMode(DiscoveryExecutionMode.THREAD)
+			.refreshTimeout(Duration.ofMillis(1000))).getDiscovery();
+		SeedRefresher r = new SeedRefresher(provider(0), DEF, thread, snapshot::set);
+
+		AerospikeException ae = assertThrows(AerospikeException.class, () -> r.validate(1000));
+		assertEquals("DNS seed provider timeout 2000 must be less or equal to the discovery refresh timeout 1000",
+			ae.getBaseMessage());
+	}
+
+	@Test
 	void providerNameIsDns() {
 		assertEquals(StaticDiscoveryConfig.DNS, SeedRefresher.providerName(provider(80)));
 	}

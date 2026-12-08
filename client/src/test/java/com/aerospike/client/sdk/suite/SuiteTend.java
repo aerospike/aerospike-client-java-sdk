@@ -41,6 +41,8 @@ import com.aerospike.client.sdk.tend.SeedCandidateProviderSpiTest;
 import com.aerospike.client.sdk.tend.SeedMergePolicyTest;
 import com.aerospike.client.sdk.tend.SeedProviderCloseTest;
 import com.aerospike.client.sdk.tend.SeedRefresherTest;
+import com.aerospike.client.sdk.tend.SeedTlsNameTest;
+import com.aerospike.client.sdk.tend.SeedTranslationMissTest;
 import com.aerospike.client.sdk.tend.StaggeredConnectTest;
 import com.aerospike.client.sdk.tend.StaleConnectionRetryTest;
 import com.aerospike.client.sdk.tend.ThreadModeTest;
@@ -71,6 +73,8 @@ import com.aerospike.client.sdk.tend.ZeroNodeReseedTest;
     SeedMergePolicyTest.class,
     SeedProviderCloseTest.class,
     SeedRefresherTest.class,
+    SeedTlsNameTest.class,
+    SeedTranslationMissTest.class,
     StaggeredConnectTest.class,
     StaleConnectionRetryTest.class,
     ThreadModeTest.class,

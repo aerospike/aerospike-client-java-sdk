@@ -60,17 +60,17 @@ public class AlternateAddressMissingTest {
 
 	/**
 	 * slf4j-simple writes each log line, prefixed with {@code [thread] LEVEL}, to the current
-	 * {@code System.err}. ERROR lines logged on the test thread are the legacy test's errors; the
-	 * tend thread's are ignored.
+	 * {@code System.err}. WARN lines logged on the test thread that mention useServicesAlternate are
+	 * the legacy test's warnings; the tend thread's are ignored.
 	 */
 	private final ByteArrayOutputStream stderr = new ByteArrayOutputStream();
 	private PrintStream originalErr;
-	private String errorPrefix;
-	private int errorsCleared;
+	private String warnPrefix;
+	private int warningsCleared;
 
 	@BeforeEach
 	void setUp() {
-		errorPrefix = "[" + Thread.currentThread().getName() + "] ERROR ";
+		warnPrefix = "[" + Thread.currentThread().getName() + "] WARN ";
 		originalErr = System.err;
 		System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
 	}
@@ -165,19 +165,34 @@ public class AlternateAddressMissingTest {
 		AerospikeException.AlternateAddressMissing e = assertThrows(AerospikeException.AlternateAddressMissing.class,
 			def::connect);
 
-		assertEquals(ResultCode.CLIENT_ERROR, e.getResultCode());
+		assertEquals(ResultCode.ALTERNATE_ADDRESS_MISSING, e.getResultCode());
 		assertFalse(e.getInDoubt());
 		assertNames(e.getMessage(), "BB9A", "useServicesAlternate", "alternate-access-address", "set useServicesAlternate to false");
+		assertEquals(1, warnings().size(), stderr.toString(StandardCharsets.UTF_8));
 	}
 
 	@Test
-	void seedWithoutAlternateLogsError() throws Exception {
+	void seedWithoutAlternateLogsWarning() throws Exception {
 		FakeNode a = server("BB9A");
 		cluster = definition(true, new Host("127.0.0.1", a.port())).connect();
 
 		assertEquals(0, cluster.getNodes().length);
-		assertEquals(1, errors().size(), stderr.toString(StandardCharsets.UTF_8));
-		assertNames(errors().get(0), "BB9A", "useServicesAlternate", "alternate-access-address");
+		assertEquals(1, warnings().size(), stderr.toString(StandardCharsets.UTF_8));
+		assertNames(warnings().get(0), "BB9A", "useServicesAlternate", "alternate-access-address");
+	}
+
+	@Test
+	void seedWithoutAlternateIsSkippedWhenAnotherSeedWorks() throws Exception {
+		FakeNode a = server("BB9A");
+		FakeNode b = server("BB9B");
+		b.serviceAlt = "127.0.0.1:" + b.port();
+
+		cluster = definition(true, new Host("127.0.0.1", a.port()), new Host("127.0.0.1", b.port())).connect();
+
+		assertEquals(1, cluster.getNodes().length);
+		assertEquals("BB9B", cluster.getNodes()[0].getName());
+		assertEquals(1, warnings().size(), stderr.toString(StandardCharsets.UTF_8));
+		assertNames(warnings().get(0), "Seed 127.0.0.1 " + a.port(), "BB9A", "useServicesAlternate");
 	}
 
 	@Test
@@ -194,10 +209,10 @@ public class AlternateAddressMissingTest {
 
 			assertTrue(peers.nodes.isEmpty());
 			assertEquals(-1, seed.getPeersGeneration());
-			assertEquals(tend, errors().size());
+			assertEquals(tend, warnings().size());
 		}
 		assertEquals(0, b.accepted());
-		assertNames(errors().get(0), "BB9B", "useServicesAlternate", "alternate-access-address");
+		assertNames(warnings().get(0), "BB9B", "useServicesAlternate", "alternate-access-address");
 		assertEquals(List.of(List.of("peers-clear-std", "peers-clear-alt"), List.of("peers-clear-std", "peers-clear-alt")),
 			a.requests());
 	}
@@ -219,8 +234,8 @@ public class AlternateAddressMissingTest {
 		assertEquals(List.of("BB9C"), new ArrayList<>(peers.nodes.keySet()));
 		assertEquals(-1, seed.getPeersGeneration());
 		assertEquals(0, b.accepted());
-		assertEquals(1, errors().size());
-		assertNames(errors().get(0), "BB9B", "useServicesAlternate");
+		assertEquals(1, warnings().size());
+		assertNames(warnings().get(0), "BB9B", "useServicesAlternate");
 	}
 
 	@Test
@@ -236,8 +251,8 @@ public class AlternateAddressMissingTest {
 
 		assertTrue(peers.nodes.isEmpty());
 		assertEquals(-1, seed.getPeersGeneration());
-		assertEquals(1, errors().size());
-		assertNames(errors().get(0), "127.0.0.1 " + b.port(), "BB9B", "useServicesAlternate");
+		assertEquals(1, warnings().size());
+		assertNames(warnings().get(0), "127.0.0.1 " + b.port(), "BB9B", "useServicesAlternate");
 	}
 
 	@Test
@@ -254,14 +269,15 @@ public class AlternateAddressMissingTest {
 		assertEquals(List.of("BB9B"), new ArrayList<>(peers.nodes.keySet()));
 		assertEquals(5, seed.getPeersGeneration());
 		assertEquals(List.of(List.of("peers-clear-std")), a.requests());
-		assertEquals(List.of(), errors());
+		assertEquals(List.of(), warnings());
 	}
 
 	@Test
-	void exceptionIsClientError() {
+	void exceptionIsAlternateAddressMissing() {
 		AerospikeException.AlternateAddressMissing e = new AerospikeException.AlternateAddressMissing("BB9B", null);
 
-		assertEquals(ResultCode.CLIENT_ERROR, e.getResultCode());
+		assertEquals(ResultCode.ALTERNATE_ADDRESS_MISSING, e.getResultCode());
+		assertEquals(-28, e.getResultCode());
 		assertFalse(e.getInDoubt());
 		assertNames(e.getMessage(), "BB9B", "useServicesAlternate", "alternate-access-address");
 	}
@@ -296,8 +312,8 @@ public class AlternateAddressMissingTest {
 		return count;
 	}
 
-	private static ClusterDefinition definition(boolean useServicesAlternate, Host seed) {
-		ClusterDefinition def = new ClusterDefinition(seed)
+	private static ClusterDefinition definition(boolean useServicesAlternate, Host... seeds) {
+		ClusterDefinition def = new ClusterDefinition(seeds)
 			.failIfNotConnected(false)
 			.tendTimeout(1000)
 			.withSystemSettings(builder -> builder
@@ -321,7 +337,7 @@ public class AlternateAddressMissingTest {
 
 	private Node node(boolean useServicesAlternate, FakeNode server) throws Exception {
 		cluster = connect(useServicesAlternate);
-		clearErrors();
+		clearWarnings();
 
 		InetSocketAddress address = new InetSocketAddress(InetAddress.getLoopbackAddress(), server.port());
 		NodeValidator nv = new NodeValidator();
@@ -336,19 +352,19 @@ public class AlternateAddressMissingTest {
 		return node;
 	}
 
-	private List<String> errors() {
-		List<String> errors = stderr.toString(StandardCharsets.UTF_8).lines()
-			.filter(line -> line.startsWith(errorPrefix))
+	private List<String> warnings() {
+		List<String> warnings = stderr.toString(StandardCharsets.UTF_8).lines()
+			.filter(line -> line.startsWith(warnPrefix) && line.contains("useServicesAlternate"))
 			.toList();
-		return errors.subList(Math.min(errorsCleared, errors.size()), errors.size());
+		return warnings.subList(Math.min(warningsCleared, warnings.size()), warnings.size());
 	}
 
-	private void clearErrors() {
-		errorsCleared = 0;
-		errorsCleared = errors().size();
+	private void clearWarnings() {
+		warningsCleared = 0;
+		warningsCleared = warnings().size();
 	}
 
-	private static final class FakeNode implements AutoCloseable {
+	static final class FakeNode implements AutoCloseable {
 		final String name;
 		volatile String peersStd = "5,3000,[]";
 		volatile String peersAlt = "5,3000,[]";

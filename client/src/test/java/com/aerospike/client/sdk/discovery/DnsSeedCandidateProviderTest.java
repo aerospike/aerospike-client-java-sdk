@@ -19,6 +19,7 @@ package com.aerospike.client.sdk.discovery;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -163,6 +164,24 @@ public class DnsSeedCandidateProviderTest {
 		assertEquals(DnsSeedCandidateProvider.DEFAULT_PORT, provider.getPort());
 		assertEquals(DnsSeedCandidateProvider.DEFAULT_TEND_TIMEOUT, provider.getTimeout());
 		assertNull(provider.getTlsName());
+	}
+
+	/**
+	 * The legacy builder left the timeout at 0 by default. The SDK defaults merge in a DNS timeout,
+	 * so 0 is set explicitly here.
+	 */
+	@Test
+	void timeoutDefaultsByExecutionMode() {
+		DnsSeedCandidateProvider provider = provider(ops -> ops.timeout(Duration.ZERO), "seeds.example.com");
+
+		assertEquals(0, provider.getTimeout());
+		assertEquals(DnsSeedCandidateProvider.DEFAULT_THREAD_TIMEOUT,
+			provider.withModeDefault(DiscoveryExecutionMode.THREAD).getTimeout());
+		assertEquals(DnsSeedCandidateProvider.DEFAULT_TEND_TIMEOUT,
+			provider.withModeDefault(DiscoveryExecutionMode.TEND).getTimeout());
+
+		DnsSeedCandidateProvider configured = provider(ops -> ops.timeout(Duration.ofMillis(150)), "seeds.example.com");
+		assertSame(configured, configured.withModeDefault(DiscoveryExecutionMode.TEND));
 	}
 
 	@Test
@@ -388,7 +407,7 @@ public class DnsSeedCandidateProviderTest {
 		assertRejected(ops -> ops.names(List.of("a.example.com", "a.example.com.")), "duplicate name 'a.example.com.'");
 		assertRejected(ops -> ops.port(0), "Invalid DNS seed provider port: 0");
 		assertRejected(ops -> ops.port(65536), "Invalid DNS seed provider port: 65536");
-		assertRejected(ops -> ops.timeout(Duration.ZERO), "Invalid DNS seed provider timeout: PT0S");
+		assertRejected(ops -> ops.timeout(Duration.ofMillis(-1)), "Invalid DNS seed provider timeout: PT-0.001S");
 		assertRejected(ops -> ops.tlsName(""), "Invalid DNS seed provider tlsName: empty");
 		assertRejected(ops -> ops.servers(List.of("dns.example.com")),
 			"Invalid DNS seed provider server: 'dns.example.com': expected an IP address");
