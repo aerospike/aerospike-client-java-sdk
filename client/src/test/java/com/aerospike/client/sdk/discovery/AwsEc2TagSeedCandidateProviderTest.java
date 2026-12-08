@@ -292,7 +292,7 @@ public class AwsEc2TagSeedCandidateProviderTest {
 		stub.ec2Default(new Reply(403, StubAwsServer.error("UnauthorizedOperation",
 			"You are not authorized to perform this operation.", "ea966190-f9aa-478e-9ede-example")));
 
-		AerospikeException ae = assertThrows(AerospikeException.class, () -> provider().refreshSeedCandidates(TEND));
+		AerospikeException ae = assertThrows(SeedCandidateException.class, () -> provider().refreshSeedCandidates(TEND));
 		String authorization = stub.requests().get(0).headers.get("authorization");
 		String signature = authorization.substring(authorization.lastIndexOf('=') + 1);
 
@@ -325,16 +325,16 @@ public class AwsEc2TagSeedCandidateProviderTest {
 	}
 
 	@Test
-	void unansweredStubReturnsWithinTimeoutAndInitTimeout() throws Exception {
+	void unansweredStubReturnsWithinTimeoutOnEveryRefresh() throws Exception {
 		try (ServerSocket silent = StubAwsServer.silent()) {
 			AwsEc2TagSeedCandidateProvider provider = provider(aws -> aws
 				.endpoint("http://127.0.0.1:" + silent.getLocalPort())
 				.timeout(Duration.ofMillis(80)));
 
-			long elapsedInit = elapsed(() -> provider.refreshSeedCandidates(INIT), "timed out after 600ms");
+			long elapsedInit = elapsed(() -> provider.refreshSeedCandidates(INIT), "timed out after 80ms");
 			long elapsedTend = elapsed(() -> provider.refreshSeedCandidates(TEND), "timed out after 80ms");
 
-			assertTrue(elapsedInit >= 600 && elapsedInit <= 600 + MARGIN, elapsedInit + "ms");
+			assertTrue(elapsedInit >= 80 && elapsedInit <= 80 + MARGIN, elapsedInit + "ms");
 			assertTrue(elapsedTend >= 80 && elapsedTend <= 80 + MARGIN, elapsedTend + "ms");
 		}
 	}
