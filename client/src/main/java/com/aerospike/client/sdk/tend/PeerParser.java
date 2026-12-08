@@ -177,10 +177,10 @@ public final class PeerParser {
             try {
                 hosts.add(parseHost());
             }
-            catch (AerospikeException.TranslationMiss tm) {
+            catch (AerospikeException.TranslationMiss | ClusterTend.TranslatorFailure e) {
                 if (log.isWarnEnabled()) {
                     log.atWarn()
-                        .log(tm.getMessage());
+                        .log(e.getMessage());
                 }
             }
 
