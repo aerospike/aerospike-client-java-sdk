@@ -268,16 +268,15 @@ public class ClusterTend implements Runnable {
                 findNodesToRemove(peers);
             }
 
-            // Add peer nodes to cluster before removing the nodes they replace.
+            // Remove nodes and add peer nodes in a batch.
             boolean added = peers.nodes.size() > 0;
-
-            if (added) {
-                addNodes(peers.nodes);
-            }
 
             // Remove nodes in a batch.
             if (peers.nodesToRemove.size() > 0) {
                 removeNodes(peers);
+            }
+            else if (added) {
+                addNodes(peers.nodes);
             }
 
             if (added) {
@@ -374,14 +373,15 @@ public class ClusterTend implements Runnable {
                     }
                     exceptions[i] = e;
                 }
-                else if (e instanceof AerospikeException.AlternateAddressMissing) {
-                    if (log.isErrorEnabled()) {
-                        log.atError()
+
+                if (isSeedRejected(e)) {
+                    if (log.isWarnEnabled()) {
+                        log.atWarn()
                             .addKeyValue(Cluster.CONTEXT, def.getClusterName())
                             .log("Seed " + seed + " failed: " + e.getMessage());
                     }
                 }
-                else {
+                else if (! failIfNotConnected) {
                     if (log.isWarnEnabled()) {
                         log.atWarn()
                             .addKeyValue(Cluster.CONTEXT, def.getClusterName())
@@ -403,8 +403,8 @@ public class ClusterTend implements Runnable {
         if (failIfNotConnected) {
             if (exceptions != null) {
                 for (Throwable ex : exceptions) {
-                    if (ex instanceof AerospikeException.AlternateAddressMissing) {
-                        throw (AerospikeException.AlternateAddressMissing)ex;
+                    if (isSeedRejected(ex)) {
+                        throw (AerospikeException)ex;
                     }
                 }
             }
@@ -427,6 +427,14 @@ public class ClusterTend implements Runnable {
             throw new AerospikeException.Connection(sb.toString());
         }
         return false;
+    }
+
+    /**
+     * Return true if the seed answered but cannot be used: its advertised address has no translation
+     * under strict on_miss, or it has no alternate address.
+     */
+    private static boolean isSeedRejected(Throwable e) {
+        return e instanceof AerospikeException.TranslationMiss || e instanceof AerospikeException.AlternateAddressMissing;
     }
 
     private void addSeedAndPeers(Node seed, Peers peers) {
@@ -463,13 +471,11 @@ public class ClusterTend implements Runnable {
 
             boolean added = peers.nodes.size() > 0;
 
-            if (added) {
-                // Add new peer nodes to cluster before removing the nodes they replace.
-                addNodes(peers.nodes);
-            }
-
             if (peers.nodesToRemove.size() > 0) {
                 removeNodes(peers);
+            }
+            else if (added) {
+                addNodes(peers.nodes);
             }
 
             if (! added) {
@@ -625,6 +631,10 @@ public class ClusterTend implements Runnable {
         nodesMap.put(node.getName(), node);
     }
 
+    /**
+     * Remove nodes and add the peer nodes that replace them in the same copy, so the nodes array never
+     * holds a node and its replacement.
+     */
     private void removeNodes(Peers peers) {
         // There is no need to delete nodes from partitionWriteMap because the nodes
         // have already been set to inactive. Further connection requests will result
@@ -643,7 +653,7 @@ public class ClusterTend implements Runnable {
             }
 
             // Remove all nodes at once to avoid copying entire array multiple times.
-            removeNodesCopy(nodesToRemove);
+            removeNodesCopy(nodesToRemove, peers.nodes);
             peers.removeNodes.clear();
             nodesToRemove.clear();
 
@@ -655,15 +665,16 @@ public class ClusterTend implements Runnable {
     }
 
     /**
-     * Remove nodes using copy on write semantics.
+     * Remove nodes and add nodes using copy on write semantics.
      */
-    private void removeNodesCopy(Set<Node> nodesToRemove) {
+    private void removeNodesCopy(Set<Node> nodesToRemove, HashMap<String,Node> nodesToAdd) {
         // Create temporary nodes array.
         // Since nodes are only marked for deletion using node references in the nodes array,
         // and the tend thread is the only thread modifying nodes, we are guaranteed that nodes
         // in nodesToRemove exist.  Therefore, we know the final array size.
         Node[] nodes = cluster.getNodes();
-        Node[] nodeArray = new Node[nodes.length - nodesToRemove.size()];
+        int expected = nodes.length - nodesToRemove.size();
+        Node[] nodeArray = new Node[expected + nodesToAdd.size()];
         int count = 0;
 
         // Add nodes that are not in remove list.
@@ -681,12 +692,19 @@ public class ClusterTend implements Runnable {
         }
 
         // Do sanity check to make sure assumptions are correct.
+        if (count < expected && log.isWarnEnabled()) {
+            log.atWarn()
+                .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                .log("Node remove mismatch. Expected " + expected + " Received " + count);
+        }
+
+        // Add new nodes.
+        for (Node node : nodesToAdd.values()) {
+            nodeArray[count++] = node;
+            addNode(node);
+        }
+
         if (count < nodeArray.length) {
-            if (log.isWarnEnabled()) {
-                log.atWarn()
-                    .addKeyValue(Cluster.CONTEXT, def.getClusterName())
-                    .log("Node remove mismatch. Expected " + nodeArray.length + " Received " + count);
-            }
             // Resize array.
             Node[] nodeArray2 = new Node[count];
             System.arraycopy(nodeArray, 0, nodeArray2, 0, count);

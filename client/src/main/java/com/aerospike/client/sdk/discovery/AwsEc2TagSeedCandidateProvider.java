@@ -91,11 +91,10 @@ import com.aerospike.client.sdk.Loggers;
  * in {@link DiscoveryExecutionMode#TEND}. {@link AwsSettings.AwsTweaks#timeout(java.time.Duration)} must not exceed
  * {@link DiscoverySettings#getRefreshTimeout()}; client construction fails
  * otherwise. Every connect and read of one refresh, credentials included, is bounded by the time left
- * of {@link AwsSettings.AwsTweaks#timeout(java.time.Duration)}, and the first refresh, which also resolves the credential chain, by
- * {@link AwsSettings.AwsTweaks#initTimeout(java.time.Duration)}. Client construction waits for the first refresh at most
- * {@link DiscoverySettings#getRefreshTimeout()}. Endpoint host names are resolved by the system resolver, which the
+ * of {@link Builder#timeout}, at client construction and on every later refresh. Client construction
+ * waits for the first refresh at most {@code discoveryRefreshTimeout}. Endpoint host names are resolved by the system resolver, which the
  * provider cannot bound. The provider starts no thread and uses no HTTP proxy.
- * <p>
+* <p>
  * The provider sees only the instances of the credentials' own account, so it serves self-managed
  * clusters on EC2, not Aerospike Cloud.
  * <p>
@@ -252,12 +251,7 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 	/**
 	 * Default refresh timeout in milliseconds.
 	 */
-	public static final int DEFAULT_TIMEOUT = 2000;
-
-	/**
-	 * Default first refresh timeout in milliseconds.
-	 */
-	public static final int DEFAULT_INIT_TIMEOUT = 10000;
+	public static final int DEFAULT_TIMEOUT = 5000;
 
 	static final String API_VERSION = "2016-11-15";
 	static final String STATE_FILTER = "instance-state-name";
@@ -271,7 +265,6 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 	private final int port;
 	private final String tlsName;
 	private final int timeout;
-	private final int initTimeout;
 	private final String endpoint;
 	private final URI uri;
 	private final String hostHeader;
@@ -331,10 +324,6 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 			throw new AerospikeException("Invalid AWS EC2 seed provider timeout: " + settings.getTimeout());
 		}
 
-		if (settings.getInitTimeout().toMillis() <= 0) {
-			throw new AerospikeException("Invalid AWS EC2 seed provider initTimeout: " + settings.getInitTimeout());
-		}
-
 		if (settings.getCredentials() != null && settings.getCredentialsHook() != null) {
 			throw new AerospikeException("Invalid AWS EC2 seed provider credentials: credentials and credentialsHook " +
 				"cannot both be set");
@@ -362,7 +351,6 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 		this.port = settings.getPort();
 		this.tlsName = settings.getTlsName();
 		this.timeout = (int)settings.getTimeout().toMillis();
-		this.initTimeout = (int)settings.getInitTimeout().toMillis();
 		this.endpoint = settings.getEndpoint();
 		this.hostHeader = AwsHttp.host(uri);
 		this.path = (uri.getRawPath() == null || uri.getRawPath().isEmpty())? "/" : uri.getRawPath();
@@ -400,17 +388,16 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 		}
 	}
 
-	/**
-	 * List the running instances matching the filters and return one host per instance. The first
-	 * call, at client initialization, is bounded by {@link #getInitTimeout()}; later calls by
-	 * {@link #getTimeout()}.
-	 *
-	 * @throws AerospikeException	on any API, credential or timeout failure
-	 */
+    /**
+     * List the running instances matching the filters and return one host per instance. Every call,
+     * the first at client initialization included, is bounded by {@link #getTimeout()}.
+     *
+     * @throws AerospikeException   on a timeout
+     * @throws SeedCandidateException   on any API or credential failure
+     */
 	@Override
 	public List<Host> refreshSeedCandidates(SeedCandidateContext ctx) {
-		int budget = (ctx.tendIteration == 0)? initTimeout : timeout;
-		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budget);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
 		Credentials credentials = chain.get(deadline);
 		TreeSet<String> addresses = new TreeSet<>();
 		String nextToken = null;
@@ -419,7 +406,7 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 		int pages = 0;
 
 		do {
-			Element root = describe(credentials, nextToken, deadline, budget);
+			Element root = describe(credentials, nextToken, deadline);
 			pages++;
 
 			for (Element reservation : AwsXml.children(AwsXml.child(root, "reservationSet"), "item")) {
@@ -458,7 +445,7 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 		return hosts;
 	}
 
-	private Element describe(Credentials credentials, String nextToken, long deadline, int budget) {
+	private Element describe(Credentials credentials, String nextToken, long deadline) {
 		String body = (nextToken == null)? query : query + "&NextToken=" + AwsSigV4.encode(nextToken);
 		byte[] payload = body.getBytes(StandardCharsets.UTF_8);
 		String amzDate = AwsSigV4.amzDate(env.currentTimeMillis());
@@ -483,10 +470,10 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 		}
 		catch (SocketTimeoutException e) {
 			throw new AerospikeException("AWS EC2 seed provider: DescribeInstances timed out after " +
-				budget + "ms");
+			    timeout + "ms");
 		}
 		catch (IOException e) {
-			throw new AerospikeException("AWS EC2 seed provider: DescribeInstances failed: " +
+			throw new SeedCandidateException("AWS EC2 seed provider: DescribeInstances failed: " +
 				AwsXml.redact(e.toString(), credentials.getSecretAccessKey(), credentials.getSessionToken(), signature));
 		}
 
@@ -499,7 +486,7 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 			return xml.parse(response.body);
 		}
 		catch (Exception e) {
-			throw new AerospikeException("AWS EC2 seed provider: invalid DescribeInstances response: " + e.getMessage());
+			throw new SeedCandidateException("AWS EC2 seed provider: invalid DescribeInstances response: " + e.getMessage());
 		}
 	}
 
@@ -551,13 +538,6 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 	}
 
 	/**
-	 * Return the total timeout in milliseconds for the first refresh, credentials included.
-	 */
-	public int getInitTimeout() {
-		return initTimeout;
-	}
-
-	/**
 	 * Return the configured EC2 endpoint, or null for the regional endpoint.
 	 */
 	public String getEndpoint() {
@@ -572,11 +552,11 @@ public final class AwsEc2TagSeedCandidateProvider implements SeedCandidateProvid
 		return true;
 	}
 
-	/**
-	 * Return false. A cold EC2 call does not fit a tend refresh deadline, so the provider is not
-	 * eligible for {@link DiscoveryExecutionMode#TEND}. All I/O of one refresh is still bounded by
-	 * {@link #getTimeout()}, or {@link #getInitTimeout()} for the first.
-	 */
+    /**
+     * Return false. A cold EC2 call does not fit a tend refresh deadline, so the provider is not
+     * eligible for {@link DiscoveryExecutionMode#TEND}. All I/O of one refresh is still bounded by
+     * {@link #getTimeout()}.
+     */
 	@Override
 	public boolean supportsDeadline() {
 		return false;

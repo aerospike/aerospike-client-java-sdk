@@ -279,7 +279,7 @@ public class SeedCandidateProviderSpiTest {
 		Host[] seeds = r.discover();
 		assertArrayEquals(new Host[] {min, max}, seeds);
 		snapshot.set(seeds);
-		r.start(seeds);
+		r.start();
 
 		String prefix = "Seed candidate provider " + TestSeedProvider.class.getName() +
 			" returned invalid host at index ";
@@ -315,7 +315,7 @@ public class SeedCandidateProviderSpiTest {
 
 		Host[] seeds = r.discover();
 		snapshot.set(seeds);
-		r.start(seeds);
+		r.start();
 
 		String prefix = "Seed candidate provider " + TestSeedProvider.class.getName() +
 			" returned invalid host at index ";
@@ -359,7 +359,7 @@ public class SeedCandidateProviderSpiTest {
 		Host[] seeds = r.discover();
 		assertArrayEquals(new Host[] {seed, a}, seeds);
 		snapshot.set(seeds);
-		r.start(seeds);
+		r.start();
 
 		provider.result = call -> List.of(a, seed);
 		r.tend(2, 250);

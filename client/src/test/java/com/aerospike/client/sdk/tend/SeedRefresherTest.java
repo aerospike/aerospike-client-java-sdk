@@ -82,7 +82,7 @@ public class SeedRefresherTest {
 
 	private SeedRefresher create(TestSeedProvider provider, int refreshInterval) {
 		SeedRefresher refresher = new SeedRefresher(provider, DEF, discovery(refreshInterval, 20), snapshot::set);
-		refresher.start(INIT);
+		refresher.start();
 		return refresher;
 	}
 
@@ -194,7 +194,7 @@ public class SeedRefresherTest {
 			.build()
 			.mergeWith(SystemSettings.DEFAULT)
 			.getDiscovery(), snapshot::set);
-		fresh.start(INIT);
+		fresh.start();
 		assertFalse(fresh.isTripped());
 		assertEquals(0, fresh.getOverrunCount());
 		fresh.tend(30, 1000);

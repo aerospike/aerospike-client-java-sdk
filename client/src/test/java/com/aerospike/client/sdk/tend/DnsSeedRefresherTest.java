@@ -119,7 +119,7 @@ public class DnsSeedRefresherTest {
 		DiscoverySettings ds = settings(ops -> ops.refreshInterval(Duration.ofMillis(1000))).getDiscovery();
 		SeedRefresher r = new SeedRefresher(provider(80), DEF, ds, snapshot::set);
 		r.validate(1000);
-		r.start(INIT);
+		r.start();
 
 		r.tend(1, 1000);
 		Host[] lastGood = snapshot.get();

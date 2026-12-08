@@ -36,7 +36,6 @@ public class AwsSettings {
     private final Integer port;
     private final String tlsName;
     private final Duration timeout;
-    private final Duration initTimeout;
     private final String endpoint;
     private final URI uri;
     private final String hostHeader;
@@ -54,7 +53,6 @@ public class AwsSettings {
         this.port = builder.port;
         this.tlsName = builder.tlsName;
         this.timeout = builder.timeout;
-        this.initTimeout = builder.initTimeout;
         this.endpoint = builder.endpoint;
         this.uri = builder.uri;
         this.hostHeader = builder.hostHeader;
@@ -95,8 +93,6 @@ public class AwsSettings {
             ? this.tlsName : base.tlsName;
         merged.timeout = this.timeout != null
             ? this.timeout : base.timeout;
-        merged.initTimeout = this.initTimeout != null
-            ? this.initTimeout : base.initTimeout;
         merged.endpoint = this.endpoint != null
             ? this.endpoint : base.endpoint;
         merged.uri = this.uri != null
@@ -142,10 +138,6 @@ public class AwsSettings {
 
     public Duration getTimeout() {
         return timeout;
-    }
-
-    public Duration getInitTimeout() {
-        return initTimeout;
     }
 
     public String getEndpoint() {
@@ -200,7 +192,6 @@ public class AwsSettings {
             Objects.equals(port, that.port) &&
             Objects.equals(tlsName, that.tlsName) &&
             Objects.equals(timeout, that.timeout) &&
-            Objects.equals(initTimeout, that.initTimeout) &&
             Objects.equals(endpoint, that.endpoint) &&
             Objects.equals(uri, that.uri) &&
             Objects.equals(hostHeader, that.hostHeader) &&
@@ -221,7 +212,6 @@ public class AwsSettings {
             port,
             tlsName,
             timeout,
-            initTimeout,
             endpoint,
             uri,
             hostHeader,
@@ -242,7 +232,6 @@ public class AwsSettings {
             ", port=" + port +
             ", tlsName=" + tlsName +
             ", timeout=" + timeout +
-            ", initTimeout=" + initTimeout +
             ", endpoint=" + endpoint +
             ", uri=" + uri +
             ", hostHeader=" + hostHeader +
@@ -265,7 +254,6 @@ public class AwsSettings {
         private Integer port;
         private String tlsName;
         private Duration timeout;
-        private Duration initTimeout;
         private String endpoint;
         private URI uri;
         private String hostHeader;
@@ -298,7 +286,6 @@ public class AwsSettings {
         AwsTweaks port(Integer port);
         AwsTweaks tlsName(String tlsName);
         AwsTweaks timeout(Duration timeout);
-        AwsTweaks initTimeout(Duration initTimeout);
         AwsTweaks endpoint(String endpoint);
         AwsTweaks uri(URI uri);
         AwsTweaks hostHeader(String hostHeader);
@@ -354,12 +341,6 @@ public class AwsSettings {
         @Override
         public AwsTweaks timeout(Duration timeout) {
             builder.timeout = timeout;
-            return this;
-        }
-
-        @Override
-        public AwsTweaks initTimeout(Duration initTimeout) {
-            builder.initTimeout = initTimeout;
             return this;
         }
 

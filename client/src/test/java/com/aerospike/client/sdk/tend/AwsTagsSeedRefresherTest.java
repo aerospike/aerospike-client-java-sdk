@@ -167,7 +167,7 @@ public class AwsTagsSeedRefresherTest {
 
 		try {
 			assertArrayEquals(new Host[] {new Host("10.0.0.2", 3000)}, r.discover());
-			r.start(INIT);
+			r.start();
 
 			stub.ec2Default(new Reply(200, StubAwsServer.describe(null,
 				StubAwsServer.instance("i-1", "10.0.0.2", null, null, null),
@@ -223,8 +223,7 @@ public class AwsTagsSeedRefresherTest {
 					.filters(FILTER)
 					.credentials("AKIDEXAMPLE", "secret", null)
 					.endpoint("http://127.0.0.1:" + silent.getLocalPort())
-					.timeout(Duration.ofMillis(50))
-					.initTimeout(Duration.ofMillis(50))));
+					.timeout(Duration.ofMillis(50))));
 			SeedRefresher r = new SeedRefresher(provider(settings), DEF, settings.getDiscovery(), INIT, snapshot::set);
 			r.validate(100);
 
@@ -236,7 +235,7 @@ public class AwsTagsSeedRefresherTest {
 				assertArrayEquals(INIT, seeds);
 
 				snapshot.set(seeds);
-				r.start(seeds);
+				r.start();
 				await(() -> warnings().stream().filter(w ->
 					w.startsWith("Seed candidate refresh failed: ") && w.contains("timed out after 50ms")).count() >= 2);
 				assertSame(seeds, snapshot.get());

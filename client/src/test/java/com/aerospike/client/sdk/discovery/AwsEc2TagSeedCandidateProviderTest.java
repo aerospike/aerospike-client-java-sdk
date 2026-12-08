@@ -329,8 +329,7 @@ public class AwsEc2TagSeedCandidateProviderTest {
 		try (ServerSocket silent = StubAwsServer.silent()) {
 			AwsEc2TagSeedCandidateProvider provider = provider(aws -> aws
 				.endpoint("http://127.0.0.1:" + silent.getLocalPort())
-				.timeout(Duration.ofMillis(80))
-				.initTimeout(Duration.ofMillis(600)));
+				.timeout(Duration.ofMillis(80)));
 
 			long elapsedInit = elapsed(() -> provider.refreshSeedCandidates(INIT), "timed out after 600ms");
 			long elapsedTend = elapsed(() -> provider.refreshSeedCandidates(TEND), "timed out after 80ms");
@@ -445,7 +444,6 @@ public class AwsEc2TagSeedCandidateProviderTest {
 		cases.put("Invalid AWS EC2 seed provider port: 65536", base(aws -> aws.port(65536)));
 		cases.put("Invalid AWS EC2 seed provider tlsName: empty", base(aws -> aws.tlsName("")));
 		cases.put("Invalid AWS EC2 seed provider timeout: PT0S", base(aws -> aws.timeout(Duration.ZERO)));
-		cases.put("Invalid AWS EC2 seed provider initTimeout: PT-0.001S", base(aws -> aws.initTimeout(Duration.ofMillis(-1))));
 		cases.put("Invalid AWS EC2 seed provider endpoint: 'ftp://ec2.example.com': expected http or https URL with a " +
 			"host and no query", base(aws -> aws.endpoint("ftp://ec2.example.com")));
 		cases.put("Invalid AWS EC2 seed provider endpoint: 'http://ec2 example'", base(aws -> aws.endpoint("http://ec2 example")));
@@ -480,7 +478,6 @@ public class AwsEc2TagSeedCandidateProviderTest {
 		assertEquals(3000, provider.getPort());
 		assertNull(provider.getTlsName());
 		assertEquals(2000, provider.getTimeout());
-		assertEquals(10000, provider.getInitTimeout());
 		assertNull(provider.getEndpoint());
 		assertTrue(provider.needsPeriodicRefresh());
 		assertFalse(provider.supportsDeadline());

@@ -328,7 +328,7 @@ public class DiscoveryRefreshTest {
 			readers[r].start();
 		}
 
-		refresher.start(seeds(cluster));
+		refresher.start();
 		Thread writer = new Thread(() -> {
 			for (int tendCount = 1; running.get() && provider.calls.get() < 20000; tendCount++) {
 				refresher.tend(tendCount, 1000);

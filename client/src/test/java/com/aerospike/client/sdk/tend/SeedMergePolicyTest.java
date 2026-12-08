@@ -84,7 +84,7 @@ public class SeedMergePolicyTest {
 	private Host[] init(SeedRefresher refresher, Host[] discovered) {
 		Host[] seeds = refresher.merge(discovered, true);
 		snapshot.set(seeds);
-		refresher.start(seeds);
+		refresher.start();
 		return seeds;
 	}
 

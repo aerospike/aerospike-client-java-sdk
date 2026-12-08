@@ -181,7 +181,7 @@ public class Cluster implements Closeable {
                 seeds = defaultTlsNames(seeds);
             }
 
-            seedRefresher.start(seeds);
+            seedRefresher.start();
 
             tend = new ClusterTend(this, seeds);
 
@@ -423,7 +423,7 @@ public class Cluster implements Closeable {
                     if (def.isTlsEnabled()) {
                         seeds = defaultTlsNames(seeds);
                     }
-                    refresher.start(seeds);
+                    refresher.start();
                 }
             }
             else {

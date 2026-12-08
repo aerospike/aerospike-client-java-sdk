@@ -185,7 +185,6 @@ public class SystemSettings {
                 .port(3000)
                 .tlsName(null)
                 .timeout(Duration.ofSeconds(2))
-                .initTimeout(Duration.ofSeconds(10))
                 .endpoint(null)
                 .uri(null)
                 .hostHeader("")

@@ -18,6 +18,7 @@ package com.aerospike.client.sdk.tend;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -60,7 +61,6 @@ public final class SeedRefresher {
 	private final int refreshTimeout;
 	private final Object lock = new Object();
     private final AtomicBoolean providerClosed = new AtomicBoolean();
-	private Host[] initSeeds;
 	private volatile int overrunCount;
 	private volatile boolean tripped;
 	private volatile int lastTendCount;
@@ -159,7 +159,7 @@ public final class SeedRefresher {
 	 * timeout. A first refresh that completes later is published when {@link #start} has been called.
 	 *
 	 * @throws AerospikeException	with {@link ResultCode#SEED_DISCOVERY_FAILED} when the first refresh
-	 * fails or does not complete in time and no seed host is left
+     * fails, does not complete in time or returns no hosts and no seed host is left
 	 */
 	public Host[] discover() {
 		Host[] discovered = null;
@@ -219,16 +219,18 @@ public final class SeedRefresher {
 
 		Host[] hosts = merge((discovered != null)? discovered : new Host[0], true);
 
-		if (error != null && hosts.length == 0) {
-			throw new AerospikeException(ResultCode.SEED_DISCOVERY_FAILED, "Seed candidate provider " +
-				providerName(provider) + " failed and no seed host is left: " + error, error);
-		}
+        if (hosts.length == 0 && (error != null || ! (provider instanceof StaticSeedCandidateProvider))) {
+            String reason = (error != null)? "failed and no seed host is left: " + error :
+                "returned no hosts and no seed host is left";
+
+            throw new AerospikeException(ResultCode.SEED_DISCOVERY_FAILED, "Seed candidate provider " +
+                providerName(provider) + ' ' + reason + ". Merge policy: " + mergePolicy.name().toLowerCase(Locale.ROOT) +
+                ", configured seeds: " + staticSeeds.length, error);
+        }
 		return hosts;
 	}
 
-	public void start(Host[] initSeeds) {
-		this.initSeeds = initSeeds;
-
+	public void start() {
 		if (threaded) {
 			synchronized (lock) {
 				started = true;
@@ -292,48 +294,47 @@ public final class SeedRefresher {
 		return set.toArray(new Host[set.size()]);
 	}
 
-	public void tend(int tendCount, int tendInterval) {
-		if (threaded) {
-			lastTendCount = tendCount;
-			return;
-		}
+    public void tend(int tendCount, int tendInterval) {
+        if (threaded) {
+            lastTendCount = tendCount;
+            return;
+        }
 
-		if (! periodic || tripped || tendCount % (refreshInterval / tendInterval) != 0) {
-			return;
-		}
+        if (! periodic || tripped || tendCount % (refreshInterval / tendInterval) != 0) {
+            return;
+        }
 
-		long begin = System.nanoTime();
-		Host[] hosts = refresh(tendCount);
-		long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+        long begin = System.nanoTime();
+        Host[] hosts = refresh(tendCount);
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
 
-		if (elapsed > tendRefreshDeadline) {
-			int count = ++overrunCount;
-
-	        if (log.isWarnEnabled()) {
-	            log.atWarn()
-	                .log("Seed candidate refresh took " + elapsed + "ms, exceeding tend deadline " +
-	                    tendRefreshDeadline + "ms. Consecutive overruns: " + count);
-	        }
-
-			if (count >= MAX_OVERRUNS) {
-				tripped = true;
-				publish(initSeeds);
-
-	            if (log.isErrorEnabled()) {
-	                log.atError()
-	                    .log("Seed candidate provider exceeded tend deadline " + count +
-	                        " consecutive times. Provider disabled for this client and initial seeds restored");
-	            }
-			}
-			return;
-		}
-
-		overrunCount = 0;
-
-		if (hosts != null) {
+        if (hosts != null) {
             publishMerged(hosts, false);
-		}
-	}
+        }
+
+        if (elapsed <= tendRefreshDeadline) {
+            overrunCount = 0;
+            return;
+        }
+
+        int count = ++overrunCount;
+
+        if (log.isWarnEnabled()) {
+            log.atWarn()
+                .log("Seed candidate refresh took " + elapsed + "ms, exceeding tend deadline " +
+                    tendRefreshDeadline + "ms. Consecutive overruns: " + count);
+        }
+
+        if (count >= MAX_OVERRUNS) {
+            tripped = true;
+
+            if (log.isErrorEnabled()) {
+                log.atError()
+                    .log("Seed candidate provider exceeded tend deadline " + count +
+                        " consecutive times. Provider disabled for this client and initial seeds restored");
+            }
+        }
+    }
 
 	private void run() {
 		try {
