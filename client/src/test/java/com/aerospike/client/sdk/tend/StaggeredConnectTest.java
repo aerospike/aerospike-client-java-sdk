@@ -22,14 +22,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.net.BindException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntUnaryOperator;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,13 +58,15 @@ import com.aerospike.client.sdk.discovery.GuardedResolverProvider;
 
 /**
  * Seed and peer validation of a host name that resolves to several addresses starts a connect to one
- * address at a time, 250 ms apart or at once when the previous connect fails, and validates the first
- * that completes. Each connect has the full connect timeout.
+ * address at a time, a delay apart or at once when the previous connect fails, and validates on the
+ * first connection that completes. Each connect has the full connect timeout. Peer validation ends by
+ * the tend interval.
  */
 public class StaggeredConnectTest {
 	private static final String NODE = "BB9D000000000001";
-	private static final long STAGGER = 250;
 	private static final long MARGIN = 250;
+	private static final int[] COUNTS = {1, 2, 3, 5, 10, 20};
+	private static final String TLS_NAME = "tls-name";
 
 	private InetAddress first;
 	private InetAddress second;
@@ -96,9 +112,89 @@ public class StaggeredConnectTest {
 		validate(nv, cluster, new Host(hostname, port));
 
 		assertEquals(first, nv.primaryAddress.getAddress());
-		// One connect from the staggered attempt, one for the validation.
-		assertEquals(2, live.connections());
+		assertEquals(1, live.connections());
 		assertEquals(0, other.connections());
+	}
+
+	@Test
+	void seedFirstAddressAnswersWithOneConnect() throws Throwable {
+		Cluster cluster = cluster(1000, 250);
+		int port = freePort();
+		StubNodeServer live = server(first, port, NODE);
+		StubNodeServer other = server(second, port, NODE);
+		String hostname = hostname("seed-first", first, second);
+
+		Node node = new NodeValidator().seedNode(cluster, new Host(hostname, port), null);
+		int connections = live.connections();
+		node.close();
+
+		assertEquals(first, node.getAddress().getAddress());
+		assertEquals(1, connections);
+		assertEquals(0, other.connections());
+	}
+
+	@Test
+	void tlsRunsOnTheFirstConnection() throws Throwable {
+		SSLContext context = tlsContext();
+		Cluster cluster = tlsCluster(context);
+		int port = freePort();
+		StubNodeServer node = server(InetAddress.getLoopbackAddress(), 0, NODE);
+		TlsServer live = new TlsServer(context, first, port, node.port());
+		closeables.add(live);
+		String hostname = hostname("tls", first, second);
+
+		NodeValidator nv = new NodeValidator();
+		validate(nv, cluster, new Host(hostname, TLS_NAME, port));
+
+		assertEquals(NODE, nv.name);
+		assertEquals(first, nv.primaryAddress.getAddress());
+		assertEquals(1, live.connections());
+	}
+
+	/**
+	 * The legacy test read Cluster.tendCount and Node.failures; the SDK keeps the tend count in
+	 * ClusterTend and reports failures with Node.getFailures().
+	 */
+	@Test
+	void tendWakeKeepsTheFirstConnection() throws Throwable {
+		int port = freePort();
+		StubNodeServer live = server(first, port, NODE);
+		String hostname = hostname("wake", first, second);
+
+		cluster = new ClusterDefinition(new Host(hostname, port))
+			.tendTimeout(1000)
+			.withSystemSettings(builder -> builder.refresh(ops -> ops.tendInterval(Duration.ofMillis(5000))))
+			.connect();
+		Node node = cluster.getNodes()[0];
+		ClusterTend tend = cluster.getClusterTend();
+		int tends = tendCount(tend);
+		long begin = System.nanoTime();
+
+		while (tendCount(tend) < tends + 20) {
+			assertTrue(System.nanoTime() - begin < TimeUnit.SECONDS.toNanos(3), "20 woken tends did not complete in 3s");
+			tend.interruptTendSleep();
+		}
+
+		assertTrue(node.isActive());
+		assertEquals(0, node.getFailures());
+		assertEquals(1, live.connections());
+	}
+
+	@Test
+	void seedDelay() {
+		assertDelays(new int[] {1000, 500, 333, 200, 100, 100}, n -> NodeValidator.seedDelay(1000, n));
+		assertDelays(new int[] {5000, 2500, 1666, 1000, 500, 250}, n -> NodeValidator.seedDelay(5000, n));
+		assertDelays(new int[] {250, 250, 250, 250, 250, 250}, n -> NodeValidator.seedDelay(0, n));
+	}
+
+	@Test
+	void peerDelay() {
+		assertDelays(new int[] {250, 250, 250, 200, 100, 100}, n -> NodeValidator.peerDelay(1000, 1000, n));
+		assertDelays(new int[] {250, 250, 250, 200, 100, 100}, n -> NodeValidator.peerDelay(5000, 1000, n));
+		assertDelays(new int[] {250, 250, 250, 200, 100, 100}, n -> NodeValidator.peerDelay(0, 1000, n));
+		assertDelays(new int[] {250, 250, 166, 100, 100, 100}, n -> NodeValidator.peerDelay(500, 1000, n));
+		assertDelays(new int[] {250, 150, 100, 100, 100, 100}, n -> NodeValidator.peerDelay(300, 1000, n));
+		assertDelays(new int[] {250, 150, 100, 100, 100, 100}, n -> NodeValidator.peerDelay(0, 300, n));
 	}
 
 	@Test
@@ -114,8 +210,8 @@ public class StaggeredConnectTest {
 		long elapsed = validate(nv, cluster, new Host(hostname, port));
 		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
 
-		assertTrue(started >= STAGGER && started < STAGGER + MARGIN, "second address started at " + started + "ms");
-		assertTrue(elapsed < STAGGER + MARGIN, "validateNode took " + elapsed + "ms");
+		assertTrue(started >= 250 && started < 250 + MARGIN, "second address started at " + started + "ms");
+		assertTrue(elapsed < 250 + MARGIN, "validateNode took " + elapsed + "ms");
 		assertEquals(NODE, nv.name);
 		assertEquals(first, nv.primaryAddress.getAddress());
 	}
@@ -134,13 +230,13 @@ public class StaggeredConnectTest {
 		validate(nv, cluster, new Host(hostname, port));
 		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
 
-		assertTrue(started >= 2 * STAGGER && started < 2 * STAGGER + MARGIN, "third address started at " + started + "ms");
+		assertTrue(started >= 2 * 250 && started < 2 * 250 + MARGIN, "third address started at " + started + "ms");
 		assertEquals(first, nv.primaryAddress.getAddress());
 	}
 
 	@Test
 	void seedWithSeveralAddressesConnectsStaggered() throws Throwable {
-		Cluster cluster = cluster(3000, 1000);
+		Cluster cluster = cluster(1200, 250);
 		int port = freePort();
 		InetAddress hung = hung(second, "192.0.2.1", port);
 		StubNodeServer live = server(first, port, NODE);
@@ -152,10 +248,63 @@ public class StaggeredConnectTest {
 		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
 		node.close();
 
-		assertTrue(started >= STAGGER && started < STAGGER + MARGIN, "second address started at " + started + "ms");
-		assertTrue(elapsed < STAGGER + MARGIN, "seedNode took " + elapsed + "ms");
+		// The seed delay is connect timeout / addresses, not capped at 250 ms or bound by the tend interval.
+		assertTrue(started >= 600 && started < 600 + MARGIN, "second address started at " + started + "ms");
+		assertTrue(elapsed < 600 + MARGIN, "seedNode took " + elapsed + "ms");
 		assertEquals(NODE, node.getName());
 		assertEquals(first, node.getAddress().getAddress());
+	}
+
+	@Test
+	void peerDelayKeepsTheFloorWithManyAddresses() throws Throwable {
+		Cluster cluster = cluster(1000, 1000);
+		int port = freePort();
+		StubNodeServer live = server(first, port, NODE);
+		String hostname = hostname("peer-floor", manyAddresses(port, 9, first, 10));
+
+		NodeValidator nv = new NodeValidator();
+		long begin = System.nanoTime();
+		validate(nv, cluster, new Host(hostname, port));
+		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
+
+		// 1000 ms / 20 addresses is 50 ms, raised to the 100 ms floor, so the 10th address starts at 900 ms.
+		assertTrue(started >= 900 - 50 && started < 900 + MARGIN, "10th address started at " + started + "ms");
+		assertEquals(first, nv.primaryAddress.getAddress());
+	}
+
+	@Test
+	void seedDelayKeepsTheFloorWithManyAddresses() throws Throwable {
+		Cluster cluster = cluster(1000, 250);
+		int port = freePort();
+		StubNodeServer live = server(first, port, NODE);
+		String hostname = hostname("seed-floor", manyAddresses(port, 2, first, 17));
+
+		long begin = System.nanoTime();
+		Node node = new NodeValidator().seedNode(cluster, new Host(hostname, port), null);
+		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
+		node.close();
+
+		assertTrue(started >= 200 - 50 && started < 200 + MARGIN, "3rd address started at " + started + "ms");
+		assertEquals(first, node.getAddress().getAddress());
+	}
+
+	@Test
+	void seedConnectTimeoutIsNotCutToTheDelay() throws Throwable {
+		Cluster cluster = cluster(1000, 250);
+		int port = freePort();
+		String hostname = hostname("seed-timeout", hung(first, "192.0.2.1", port), hung(second, "192.0.2.2", port));
+
+		long begin = System.nanoTime();
+
+		try {
+			new NodeValidator().seedNode(cluster, new Host(hostname, port), null);
+			fail("seedNode succeeded");
+		}
+		catch (AerospikeException e) {
+			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+			// The second connect starts after the 500 ms delay and still has the full 1000 ms.
+			assertTrue(elapsed >= 500 + 1000 - 50 && elapsed < 500 + 1000 + MARGIN, "seedNode took " + elapsed + "ms");
+		}
 	}
 
 	@Test
@@ -170,7 +319,7 @@ public class StaggeredConnectTest {
 		validate(nv, cluster, new Host(hostname, port));
 		long started = TimeUnit.NANOSECONDS.toMillis(live.firstAccept() - begin);
 
-		assertTrue(started < STAGGER / 2, "second address started at " + started + "ms");
+		assertTrue(started < 50, "second address started at " + started + "ms");
 		assertEquals(second, nv.primaryAddress.getAddress());
 	}
 
@@ -188,8 +337,8 @@ public class StaggeredConnectTest {
 		}
 		catch (AerospikeException.Connection e) {
 			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-			// The second connect starts after the stagger delay and has the full timeout.
-			assertTrue(elapsed >= STAGGER + 300 - 50 && elapsed < STAGGER + 300 + MARGIN,
+			// The second connect starts after the 150 ms delay and has the full timeout.
+			assertTrue(elapsed >= 150 + 300 - 50 && elapsed < 150 + 300 + MARGIN,
 				"validateNode took " + elapsed + "ms");
 			assertTrue(e.getMessage().contains(hostname + ' ' + port), e.getMessage());
 			assertTrue(e.getMessage().contains("2 addresses"), e.getMessage());
@@ -282,7 +431,7 @@ public class StaggeredConnectTest {
 		}
 		catch (AerospikeException.Connection e) {
 			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-			assertTrue(elapsed >= STAGGER + 400 - 50 && elapsed < STAGGER + 400 + MARGIN,
+			assertTrue(elapsed >= 200 + 400 - 50 && elapsed < 200 + 400 + MARGIN,
 				"validateNode took " + elapsed + "ms");
 			assertTrue(e.getMessage().contains("400ms"), e.getMessage());
 		}
@@ -305,6 +454,116 @@ public class StaggeredConnectTest {
 			assertTrue(elapsed >= 400 - 50 && elapsed < 400 + MARGIN, "validateNode took " + elapsed + "ms");
 			assertTrue(e.getMessage().contains("tend interval 400ms"), e.getMessage());
 		}
+	}
+
+	@Test
+	void peerStalledOnInfoFailsByTheTendInterval() throws Throwable {
+		Cluster cluster = cluster(3000, 400);
+		int port = freePort();
+		stalled(first, port);
+		String hostname = hostname("stalled", first, second);
+
+		long begin = System.nanoTime();
+
+		try {
+			new NodeValidator().validateNode(cluster, new Host(hostname, port));
+			fail("validateNode succeeded");
+		}
+		catch (AerospikeException e) {
+			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+			assertTrue(elapsed >= 400 - 50 && elapsed < 400 + MARGIN, "validateNode took " + elapsed + "ms");
+		}
+	}
+
+	@Test
+	void seedStalledOnInfoWaitsTheConnectTimeout() throws Throwable {
+		Cluster cluster = cluster(1000, 250);
+		int port = freePort();
+		stalled(first, port);
+		String hostname = hostname("seed-stalled", first, second);
+
+		long begin = System.nanoTime();
+
+		try {
+			new NodeValidator().seedNode(cluster, new Host(hostname, port), null);
+			fail("seedNode succeeded");
+		}
+		catch (AerospikeException e) {
+			long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+			assertTrue(elapsed >= 1000 - 50 && elapsed < 1000 + MARGIN, "seedNode took " + elapsed + "ms");
+		}
+	}
+
+	private static int tendCount(ClusterTend tend) throws Exception {
+		Field field = ClusterTend.class.getDeclaredField("tendCount");
+		field.setAccessible(true);
+		return field.getInt(tend);
+	}
+
+	private static void assertDelays(int[] expected, IntUnaryOperator delay) {
+		for (int i = 0; i < COUNTS.length; i++) {
+			assertEquals(expected[i], delay.applyAsInt(COUNTS[i]), "n = " + COUNTS[i]);
+		}
+	}
+
+	/**
+	 * Listener that completes connects in its accept backlog and never reads or answers.
+	 */
+	private void stalled(InetAddress address, int port) throws IOException {
+		closeables.add(new ServerSocket(port, 8, address));
+	}
+
+	/**
+	 * Context whose key and only trusted certificate are a new self-signed certificate for TLS_NAME.
+	 */
+	private static SSLContext tlsContext() throws Exception {
+		File keytool = new File(System.getProperty("java.home"), "bin/keytool");
+		assumeTrue(keytool.canExecute(), "No keytool in " + keytool.getParent());
+
+		Path dir = Files.createTempDirectory("staggered-tls");
+		File store = dir.resolve("node.p12").toFile();
+		char[] password = "password".toCharArray();
+
+		try {
+			Process process = new ProcessBuilder(keytool.getPath(), "-genkeypair", "-alias", "node", "-keyalg", "EC",
+				"-dname", "CN=" + TLS_NAME, "-ext", "SAN=dns:" + TLS_NAME, "-validity", "2", "-storetype", "PKCS12",
+				"-keystore", store.getPath(), "-storepass", "password", "-keypass", "password")
+				.redirectErrorStream(true).start();
+			String output = new String(process.getInputStream().readAllBytes());
+			assertEquals(0, process.waitFor(), output);
+
+			KeyStore keyStore = KeyStore.getInstance("PKCS12");
+
+			try (InputStream in = Files.newInputStream(store.toPath())) {
+				keyStore.load(in, password);
+			}
+
+			KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+			keys.init(keyStore, password);
+			TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+			trust.init(keyStore);
+
+			SSLContext context = SSLContext.getInstance("TLS");
+			context.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
+			return context;
+		}
+		finally {
+			store.delete();
+			dir.toFile().delete();
+		}
+	}
+
+	/**
+	 * Disconnected TLS cluster. The legacy TlsPolicy.context is TlsBuilder.customSslContext.
+	 */
+	private Cluster tlsCluster(SSLContext context) throws Exception {
+		cluster = new ClusterDefinition(new Host("127.0.0.1", TLS_NAME, freePort()))
+			.tendTimeout(1000)
+			.failIfNotConnected(false)
+			.withTlsConfig(tls -> tls.customSslContext(context))
+			.withSystemSettings(builder -> builder.refresh(ops -> ops.tendInterval(Duration.ofMillis(1000))))
+			.connect();
+		return cluster;
 	}
 
 	/**
@@ -349,6 +608,18 @@ public class StaggeredConnectTest {
 		return hostname;
 	}
 
+	/**
+	 * The live address with the given number of silent addresses (see hung) before and after it.
+	 */
+	private InetAddress[] manyAddresses(int port, int before, InetAddress live, int after) throws IOException {
+		InetAddress[] addresses = new InetAddress[before + 1 + after];
+
+		for (int i = 0; i < addresses.length; i++) {
+			addresses[i] = (i == before) ? live : hung(InetAddress.getByName("127.0.1." + (i + 1)), "192.0.2." + (i + 1), port);
+		}
+		return addresses;
+	}
+
 	private StubNodeServer server(InetAddress address, int port, String name) throws IOException {
 		StubNodeServer server = new StubNodeServer(address, port, name);
 		closeables.add(server);
@@ -377,6 +648,71 @@ public class StaggeredConnectTest {
 			}
 		}
 		throw new IOException("No port free on both " + first + " and " + second);
+	}
+
+	/**
+	 * TLS listener that forwards each connection to a plain node server port.
+	 */
+	private static final class TlsServer implements AutoCloseable {
+		private final ServerSocket server;
+		private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+		private final AtomicInteger connections = new AtomicInteger();
+		private final int nodePort;
+
+		private TlsServer(SSLContext context, InetAddress address, int port, int nodePort) throws IOException {
+			this.server = context.getServerSocketFactory().createServerSocket(port, 8, address);
+			this.nodePort = nodePort;
+			start(this::accept);
+		}
+
+		private int connections() {
+			return connections.get();
+		}
+
+		private void accept() {
+			try {
+				while (true) {
+					Socket socket = server.accept();
+					connections.incrementAndGet();
+					sockets.add(socket);
+					Socket node = new Socket(InetAddress.getLoopbackAddress(), nodePort);
+					sockets.add(node);
+					start(() -> copy(socket, node));
+					start(() -> copy(node, socket));
+				}
+			}
+			catch (IOException ioe) {
+			}
+		}
+
+		private static void copy(Socket from, Socket to) {
+			try {
+				from.getInputStream().transferTo(to.getOutputStream());
+			}
+			catch (IOException ioe) {
+			}
+
+			try {
+				to.close();
+			}
+			catch (IOException ioe) {
+			}
+		}
+
+		private static void start(Runnable runnable) {
+			Thread thread = new Thread(runnable, "staggered-tls");
+			thread.setDaemon(true);
+			thread.start();
+		}
+
+		@Override
+		public void close() throws IOException {
+			server.close();
+
+			for (Socket socket : sockets) {
+				socket.close();
+			}
+		}
 	}
 
 	private static boolean canBind(InetAddress address) {

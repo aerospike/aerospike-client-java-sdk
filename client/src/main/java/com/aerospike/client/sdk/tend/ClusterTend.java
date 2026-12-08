@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.LongAdder;
@@ -61,12 +62,14 @@ public class ClusterTend implements Runnable {
     private final Map<String,String> translationMisses;
     private final LongAdder recoverCount;
     private final AtomicBoolean translatorClosed = new AtomicBoolean();
+    private final Object tendSleep = new Object();
     private volatile Host[] seeds;
     private int tendCount;
     private volatile int invalidNodeCount;
     private int viewChange;
     private final boolean notifyViewChange;
-    private volatile boolean valid;
+    private boolean tendWake;
+    private volatile boolean tendValid;
 
     public ClusterTend(Cluster cluster, Host[] seeds) {
         this.cluster = cluster;
@@ -118,7 +121,7 @@ public class ClusterTend implements Runnable {
         }
 
         // Run cluster tend thread.
-        valid = true;
+        tendValid = true;
         tendThread = new Thread(this);
         tendThread.setName("tend");
         tendThread.setDaemon(true);
@@ -126,7 +129,7 @@ public class ClusterTend implements Runnable {
     }
 
     public final void run() {
-        while (valid) {
+        while (tendValid) {
             // Tend cluster.
             try {
                 tend(false, false);
@@ -139,15 +142,39 @@ public class ClusterTend implements Runnable {
                 }
             }
             // Sleep between polling intervals.
-            Util.sleep(def.getTendInterval());
+            sleepTendInterval();
         }
         cluster.closeSeedRefresher();
         closeTranslator();
     }
 
+    /**
+     * Sleep for the tend interval or until interruptTendSleep() is called. The tend thread is not
+     * interrupted for that, because an interrupt closes a connection made on a socket channel.
+     */
+    private void sleepTendInterval() {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(def.getTendInterval());
+
+        synchronized (tendSleep) {
+            try {
+                while (! tendWake && tendValid) {
+                    long remaining = end - System.nanoTime();
+
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(tendSleep, remaining);
+                }
+            }
+            catch (InterruptedException ie) {
+            }
+            tendWake = false;
+        }
+    }
+
     public void forceSingleNode() {
         // Initialize tendThread, but do not start it.
-        valid = true;
+        tendValid = true;
         tendThread = new Thread(this);
 
         // Validate first seed.
@@ -853,12 +880,15 @@ public class ClusterTend implements Runnable {
     }
 
     public final void interruptTendSleep() {
-        // Interrupt tendThread's sleep(), so node refreshes will be performed sooner.
-        tendThread.interrupt();
+        // Wake tendThread's sleep, so node refreshes will be performed sooner.
+        synchronized (tendSleep) {
+            tendWake = true;
+            tendSleep.notifyAll();
+        }
     }
 
     public final boolean isActive() {
-        return valid;
+        return tendValid;
     }
 
 
@@ -927,7 +957,7 @@ public class ClusterTend implements Runnable {
 
     public final void close() {
         // Stop cluster tend thread.
-        valid = false;
+        tendValid = false;
         Thread thread = tendThread;
         if (thread == null) {
             return;

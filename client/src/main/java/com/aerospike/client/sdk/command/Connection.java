@@ -26,6 +26,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.nio.channels.SocketChannel;
 import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
@@ -202,24 +203,10 @@ public final class Connection implements Closeable {
                 }
                 */
 
-                if (tls.getProtocols() != null) {
-                    sslSocket.setEnabledProtocols(tls.getProtocols());
-                }
-
-                if (tls.getCiphers() != null) {
-                    sslSocket.setEnabledCipherSuites(tls.getCiphers());
-                }
-
-                sslSocket.setUseClientMode(true);
+                configureTls(tls, sslSocket);
                 sslSocket.connect(address, timeoutMillis);
-
                 inHandshake = true;
-                sslSocket.startHandshake();
-
-                X509Certificate cert = (X509Certificate)sslSocket.getSession()
-                    .getPeerCertificates()[0];
-
-                validateServerCertificate(tls, tlsName, cert);
+                startTls(tls, tlsName, sslSocket);
                 inHandshake = false;
 
                 in = socket.getInputStream();
@@ -244,6 +231,112 @@ public final class Connection implements Closeable {
             incrementError(cluster, node, inHandshake);
             throw new AerospikeException.Connection(e);
         }
+    }
+
+    /**
+     * Wrap a socket channel whose connect has completed. The channel must be in blocking mode.
+     * The channel is closed on failure.
+     */
+    public Connection(
+        SocketChannel channel, int timeoutMillis, Cluster cluster
+    ) throws AerospikeException.Connection {
+        this.pool = null;
+
+        try {
+            socket = channel.socket();
+
+            try {
+                socket.setTcpNoDelay(true);
+
+                if (timeoutMillis > 0) {
+                    socket.setSoTimeout(timeoutMillis);
+                }
+                in = socket.getInputStream();
+                out = socket.getOutputStream();
+                lastUsed = System.nanoTime();
+            }
+            catch (Throwable e) {
+                socket.close();
+                throw e;
+            }
+        }
+        catch (AerospikeException ae) {
+            incrementError(cluster, null, false);
+            throw ae;
+        }
+        catch (Throwable e) {
+            incrementError(cluster, null, false);
+            throw new AerospikeException.Connection(e);
+        }
+    }
+
+    /**
+     * Start TLS on a socket channel whose connect has completed. The channel must be in blocking
+     * mode. The channel is closed on failure.
+     */
+    public Connection(
+        TlsBuilder tls, String tlsName, SocketChannel channel, int timeoutMillis,
+        Cluster cluster
+    ) throws AerospikeException.Connection {
+        this.pool = null;
+
+        boolean inHandshake = false;
+
+        try {
+            Socket plain = channel.socket();
+
+            try {
+                plain.setTcpNoDelay(true);
+
+                if (timeoutMillis > 0) {
+                    plain.setSoTimeout(timeoutMillis);
+                }
+
+                SSLContext context = tls.getCustomSslContext();
+                SSLSocketFactory sslsocketfactory = (context != null) ?
+                    context.getSocketFactory() : (SSLSocketFactory)SSLSocketFactory.getDefault();
+                SSLSocket sslSocket = (SSLSocket)sslsocketfactory.createSocket(plain, null, plain.getPort(), true);
+                socket = sslSocket;
+                configureTls(tls, sslSocket);
+                inHandshake = true;
+                startTls(tls, tlsName, sslSocket);
+                inHandshake = false;
+
+                in = socket.getInputStream();
+                out = socket.getOutputStream();
+                lastUsed = System.nanoTime();
+            }
+            catch (Throwable e) {
+                plain.close();
+                throw e;
+            }
+        }
+        catch (AerospikeException ae) {
+            incrementError(cluster, null, inHandshake);
+            throw ae;
+        }
+        catch (Throwable e) {
+            incrementError(cluster, null, inHandshake);
+            throw new AerospikeException.Connection(e);
+        }
+    }
+
+    private static void configureTls(TlsBuilder tls, SSLSocket sslSocket) {
+        if (tls.getProtocols() != null) {
+            sslSocket.setEnabledProtocols(tls.getProtocols());
+        }
+
+        if (tls.getCiphers() != null) {
+            sslSocket.setEnabledCipherSuites(tls.getCiphers());
+        }
+
+        sslSocket.setUseClientMode(true);
+    }
+
+    private static void startTls(TlsBuilder tls, String tlsName, SSLSocket sslSocket) throws Exception {
+        sslSocket.startHandshake();
+        X509Certificate cert = (X509Certificate)sslSocket.getSession().getPeerCertificates()[0];
+        validateServerCertificate(tls, tlsName, cert);
     }
 
     private static void incrementError(Cluster cluster, Node node, boolean inHandshake) {

@@ -39,11 +39,11 @@ final class TendDriver {
 		threadField.setAccessible(true);
 		Thread thread = (Thread)threadField.get(tend);
 
-		Field validField = ClusterTend.class.getDeclaredField("valid");
+		Field validField = ClusterTend.class.getDeclaredField("tendValid");
 		validField.setAccessible(true);
 		validField.set(tend, false);
 
-		thread.interrupt();
+		tend.interruptTendSleep();
 		thread.join(TimeUnit.SECONDS.toMillis(10));
 		assertFalse(thread.isAlive(), "tend thread did not stop");
 	}
