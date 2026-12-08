@@ -22,6 +22,7 @@ import org.junit.platform.suite.api.Suite;
 import com.aerospike.client.sdk.command.BatchNodesSingleNodeTest;
 import com.aerospike.client.sdk.command.CommandContainerToStringTest;
 import com.aerospike.client.sdk.command.IndexProbeCommandTest;
+import com.aerospike.client.sdk.command.TlsRejectedConnectionTest;
 import com.aerospike.client.sdk.policy.AllowSingleNodeBatchReadsSettingTest;
 import com.aerospike.client.sdk.policy.AsyncRecordStreamTest;
 import com.aerospike.client.sdk.policy.BehaviorFileMonitorRestartTest;
@@ -100,6 +101,7 @@ import com.aerospike.client.sdk.util.PackerTest;
     SortPropertiesValidationTest.class,
     StringApiPackagingTest.class,
     SystemBehaviorTest.class,
+    TlsRejectedConnectionTest.class,
     TopKMergeTest.class,
     TopKMergingRecordStreamTest.class,
     WriteKindTest.class,
