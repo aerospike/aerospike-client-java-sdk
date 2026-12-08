@@ -144,6 +144,25 @@ public class AwsTagsSeedRefresherTest {
 			ae.getBaseMessage());
 	}
 
+	/**
+	 * The legacy test left the provider timeout unset, so it took the provider default.
+	 */
+	@Test
+	void defaultTimeoutAboveRefreshTimeoutFailsClientConstruction() {
+		ClusterDefinition def = offline(builder -> builder.discovery(ops -> ops
+			.refreshTimeout(Duration.ofMillis(AwsEc2TagSeedCandidateProvider.DEFAULT_TIMEOUT - 1))
+			.provider(StaticDiscoveryConfig.AWS_TAGS)
+			.aws(aws -> aws
+				.region("us-east-1")
+				.filters(FILTER)
+				.credentials("AKIDEXAMPLE", "secret", null)
+				.endpoint(stub.url()))), new Host("127.0.0.1", 1));
+
+		AerospikeException ae = assertThrows(AerospikeException.class, () -> def.connect().close());
+		assertEquals("AWS EC2 seed provider timeout 5000 must be less or equal to the discovery refresh timeout 4999",
+			ae.getBaseMessage());
+	}
+
 	@Test
 	void tendModeFailsClientConstruction() {
 		stub.ec2Default(new Reply(200, StubAwsServer.describe(null,

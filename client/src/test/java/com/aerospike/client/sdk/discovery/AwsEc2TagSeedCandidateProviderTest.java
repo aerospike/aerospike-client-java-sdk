@@ -477,7 +477,7 @@ public class AwsEc2TagSeedCandidateProviderTest {
 		assertEquals(AddressField.PRIVATE_IP, provider.getAddressField());
 		assertEquals(3000, provider.getPort());
 		assertNull(provider.getTlsName());
-		assertEquals(2000, provider.getTimeout());
+		assertEquals(5000, provider.getTimeout());
 		assertNull(provider.getEndpoint());
 		assertTrue(provider.needsPeriodicRefresh());
 		assertFalse(provider.supportsDeadline());

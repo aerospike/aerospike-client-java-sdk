@@ -184,7 +184,7 @@ public class SystemSettings {
                 .addressField(AddressField.PRIVATE_IP)
                 .port(3000)
                 .tlsName(null)
-                .timeout(Duration.ofSeconds(2))
+                .timeout(Duration.ofSeconds(5))
                 .endpoint(null)
                 .uri(null)
                 .hostHeader("")
