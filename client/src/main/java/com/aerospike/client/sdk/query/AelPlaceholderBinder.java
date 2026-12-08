@@ -21,8 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.aerospike.client.sdk.AerospikeComparator;
 import com.aerospike.client.sdk.command.Buffer;
@@ -30,11 +28,14 @@ import com.aerospike.client.sdk.command.Buffer;
 /**
  * Client-side substitution of {@code ?0}, {@code ?1}, ... placeholders in AEL templates.
  * Bound values are formatted as valid AEL literals before the expression is sent to the server.
+ * <p>
+ * The template is scanned once. A {@code ?} followed by digits is a placeholder only outside
+ * string literals ({@code '...'}, {@code "..."}), regex literals ({@code /.../}) and block
+ * comments (<code>/* ... *&#47;</code>), which are copied unchanged. So {@code 'what?0'} and
+ * {@code /012?3/} keep their {@code ?}. Bound values are not scanned again, so a string value
+ * that contains {@code ?5} is sent as it is.
  */
 public final class AelPlaceholderBinder {
-
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\?(\\d+)");
-    private static final Pattern REMAINING_PLACEHOLDER = Pattern.compile("\\?\\d+");
 
     private AelPlaceholderBinder() {
     }
@@ -52,26 +53,141 @@ public final class AelPlaceholderBinder {
         }
         Object[] values = params != null ? params : new Object[0];
 
-        Matcher matcher = PLACEHOLDER.matcher(template);
-        StringBuffer sb = new StringBuffer();
+        StringBuilder sb = new StringBuilder(template.length() + 16);
+        int length = template.length();
+        int i = 0;
 
-        while (matcher.find()) {
-            int index = Integer.parseInt(matcher.group(1));
-            if (index < 0 || index >= values.length || values[index] == null) {
-                throw new IllegalArgumentException("Missing value for placeholder ?" + index);
+        // Last character outside whitespace and comments, to tell a regex literal from division.
+        char previous = 0;
+
+        while (i < length) {
+            char c = template.charAt(i);
+
+            if (c == '\'' || c == '"') {
+                int end = endOfQuoted(template, i, c);
+                sb.append(template, i, end);
+                previous = c;
+                i = end;
             }
-            String replacement = formatLiteral(values[index]);
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+            else if (c == '/' && i + 1 < length && template.charAt(i + 1) == '*') {
+                int end = template.indexOf("*/", i + 2);
+                end = (end < 0) ? length : end + 2;
+                sb.append(template, i, end);
+                i = end;
+            }
+            else if (c == '/' && ! endsOperand(previous)) {
+                int end = endOfRegex(template, i);
+                sb.append(template, i, end);
+                previous = '/';
+                i = end;
+            }
+            else if (c == '?' && i + 1 < length && isDigit(template.charAt(i + 1))) {
+                int end = i + 1;
+
+                while (end < length && isDigit(template.charAt(end))) {
+                    end++;
+                }
+                sb.append(formatLiteral(value(values, template.substring(i + 1, end))));
+                previous = '0';
+                i = end;
+            }
+            else {
+                sb.append(c);
+
+                if (! Character.isWhitespace(c)) {
+                    previous = c;
+                }
+                i++;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static Object value(Object[] values, String digits) {
+        int index;
+
+        try {
+            index = Integer.parseInt(digits);
+        }
+        catch (NumberFormatException nfe) {
+            index = -1;
         }
 
-        matcher.appendTail(sb);
-        String result = sb.toString();
-
-        if (REMAINING_PLACEHOLDER.matcher(result).find()) {
-            throw new IllegalArgumentException("Unsubstituted placeholders remain in AEL template");
+        if (index < 0 || index >= values.length || values[index] == null) {
+            throw new IllegalArgumentException("Missing value for placeholder ?" + digits);
         }
+        return values[index];
+    }
 
-        return result;
+    /**
+     * Return the index after the string literal that starts with the quote at {@code start}. A
+     * backslash escapes the next character. An unterminated literal ends at the end of the
+     * template; the server reports it.
+     */
+    private static int endOfQuoted(String template, int start, char quote) {
+        int length = template.length();
+        int i = start + 1;
+
+        while (i < length) {
+            char c = template.charAt(i);
+
+            if (c == '\\') {
+                i += 2;
+            }
+            else if (c == quote) {
+                return i + 1;
+            }
+            else {
+                i++;
+            }
+        }
+        return length;
+    }
+
+    /**
+     * Return the index after the regex literal that starts with the slash at {@code start},
+     * before any flags. A backslash escapes the next character, and a slash inside a character
+     * class does not end the literal. An unterminated literal ends at the end of the template.
+     */
+    private static int endOfRegex(String template, int start) {
+        int length = template.length();
+        int i = start + 1;
+        boolean inClass = false;
+
+        while (i < length) {
+            char c = template.charAt(i);
+
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+
+            if (c == '[') {
+                inClass = true;
+            }
+            else if (c == ']') {
+                inClass = false;
+            }
+            else if (c == '/' && ! inClass) {
+                return i + 1;
+            }
+            i++;
+        }
+        return length;
+    }
+
+    /**
+     * Return true when {@code c} can end an operand, so a following {@code /} is division and
+     * does not start a regex literal. A regex literal follows an operator or punctuation, such
+     * as {@code =~} or {@code pattern:}.
+     */
+    private static boolean endsOperand(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == ')' || c == ']' || c == '}' ||
+            c == '\'' || c == '"';
+    }
+
+    private static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
     }
 
     /**

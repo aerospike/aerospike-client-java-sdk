@@ -67,6 +67,109 @@ public class AelPlaceholderBinderTest {
     }
 
     @Test
+    void regexOptionalGroupIsNotAPlaceholder() {
+        assertThat(AelPlaceholderBinder.bind("$.code =~ /012?3/")).isEqualTo("$.code =~ /012?3/");
+        assertThat(AelPlaceholderBinder.bind("$.code =~ /012?3/ and $.x > ?0", "x"))
+                .isEqualTo("$.code =~ /012?3/ and $.x > 'x'");
+        assertThat(AelPlaceholderBinder.bind("$.code =~ /012?3/ and $.x > ?3", "a", "b", "c", "d"))
+                .isEqualTo("$.code =~ /012?3/ and $.x > 'd'");
+    }
+
+    @Test
+    void regexQuantifierIsKept() {
+        assertThat(AelPlaceholderBinder.bind("$.s =~ /ab?1/i and $.n == ?1", 0, 7))
+                .isEqualTo("$.s =~ /ab?1/i and $.n == 7");
+    }
+
+    @Test
+    void regexWithEscapedSlashAndCharacterClass() {
+        assertThat(AelPlaceholderBinder.bind("$.p =~ /a\\/b?1[/?2]c?3/ and $.n == ?0", 5))
+                .isEqualTo("$.p =~ /a\\/b?1[/?2]c?3/ and $.n == 5");
+    }
+
+    @Test
+    void regexReplacePatternArgument() {
+        assertThat(AelPlaceholderBinder.bind("$.s.regexReplace(pattern: /x?0/g, replace: ?0) == ?1", "y", "z"))
+                .isEqualTo("$.s.regexReplace(pattern: /x?0/g, replace: 'y') == 'z'");
+    }
+
+    @Test
+    void regexInPathFilter() {
+        assertThat(AelPlaceholderBinder.bind("$.store.book.*[?(@.title =~ /Lord?1/)].price > ?0", 10))
+                .isEqualTo("$.store.book.*[?(@.title =~ /Lord?1/)].price > 10");
+    }
+
+    @Test
+    void divisionIsNotARegex() {
+        assertThat(AelPlaceholderBinder.bind("$.a / ?0 > ?1", 2, 3)).isEqualTo("$.a / 2 > 3");
+        assertThat(AelPlaceholderBinder.bind("($.a + ?0) / ?1 / ?2 > 1", 1, 2, 3))
+                .isEqualTo("($.a + 1) / 2 / 3 > 1");
+        assertThat(AelPlaceholderBinder.bind("$.m.'k' / ?0 > 1", 4)).isEqualTo("$.m.'k' / 4 > 1");
+        assertThat(AelPlaceholderBinder.bind("?0 / ?1 == ?2", 6, 3, 2)).isEqualTo("6 / 3 == 2");
+    }
+
+    @Test
+    void stringLiteralsAreNotScanned() {
+        assertThat(AelPlaceholderBinder.bind("$.q == 'what?0' and $.r == \"how?1\" and $.n == ?0", 5))
+                .isEqualTo("$.q == 'what?0' and $.r == \"how?1\" and $.n == 5");
+    }
+
+    @Test
+    void escapedQuoteDoesNotEndStringLiteral() {
+        assertThat(AelPlaceholderBinder.bind("$.q == 'it\\'s ?0' and $.n == ?0", 5))
+                .isEqualTo("$.q == 'it\\'s ?0' and $.n == 5");
+    }
+
+    @Test
+    void blobLiteralIsNotScanned() {
+        assertThat(AelPlaceholderBinder.bind("$.b == X'3f30' and $.n == ?0", 1))
+                .isEqualTo("$.b == X'3f30' and $.n == 1");
+    }
+
+    @Test
+    void blockCommentIsNotScanned() {
+        assertThat(AelPlaceholderBinder.bind("/* ?9 */ $.n == ?0 /* ?1 */", 5))
+                .isEqualTo("/* ?9 */ $.n == 5 /* ?1 */");
+    }
+
+    @Test
+    void boundValueContainingPlaceholderIsNotRescanned() {
+        assertThat(AelPlaceholderBinder.bind("$.q == ?0 and $.n == ?1", "a?5", 2))
+                .isEqualTo("$.q == 'a?5' and $.n == 2");
+        assertThat(AelPlaceholderBinder.bind("$.q == ?0", "?0")).isEqualTo("$.q == '?0'");
+    }
+
+    @Test
+    void multiDigitPlaceholder() {
+        Object[] params = new Object[12];
+        java.util.Arrays.fill(params, 0);
+        params[11] = 42;
+        assertThat(AelPlaceholderBinder.bind("$.x == ?11", params)).isEqualTo("$.x == 42");
+    }
+
+    @Test
+    void placeholderIndexTooLargeThrows() {
+        assertThatThrownBy(() -> AelPlaceholderBinder.bind("$.x > ?99999999999", 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Missing value for placeholder ?99999999999");
+    }
+
+    @Test
+    void placeholderOutsideLiteralsStillRequiresValue() {
+        assertThatThrownBy(() -> AelPlaceholderBinder.bind("$.code =~ /012?3/ and $.x > ?3", 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Missing value for placeholder ?3");
+    }
+
+    @Test
+    void unterminatedLiteralsAreCopied() {
+        assertThat(AelPlaceholderBinder.bind("$.n == ?0 and $.q == 'abc?0", 1))
+                .isEqualTo("$.n == 1 and $.q == 'abc?0");
+        assertThat(AelPlaceholderBinder.bind("$.n == ?0 and $.q =~ /abc?0", 1))
+                .isEqualTo("$.n == 1 and $.q =~ /abc?0");
+    }
+
+    @Test
     void formatStringSingleQuotes() {
         assertThat(AelPlaceholderBinder.formatLiteral("ael")).isEqualTo("'ael'");
     }
