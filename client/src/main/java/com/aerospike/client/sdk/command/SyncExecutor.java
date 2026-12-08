@@ -202,6 +202,12 @@ public abstract class SyncExecutor {
                     }
 
                     node.closeConnection(conn);
+
+                    if (conn.isRejectedBeforeResponse(ioe)) {
+                        // The server rejected the TLS connection before reading the command, so
+                        // the command was not processed. Do not count it as sent.
+                        commandSentCounter--;
+                    }
                     exception = new AerospikeException.Connection(ioe);
                     isClientTimeout = false;
                     node.addError(cmd.namespace);

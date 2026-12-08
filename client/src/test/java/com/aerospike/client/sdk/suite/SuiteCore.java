@@ -41,24 +41,26 @@ import com.aerospike.client.sdk.QueryTopKWireTest;
 import com.aerospike.client.sdk.StringApiPackagingTest;
 import com.aerospike.client.sdk.VectorWriteGuardWireTest;
 import com.aerospike.client.sdk.WriteKindTest;
+import com.aerospike.client.sdk.command.TlsRejectedConnectionTest;
 import com.aerospike.client.sdk.metrics.HistogramTest;
+import com.aerospike.client.sdk.policy.SystemBehaviorTest;
 import com.aerospike.client.sdk.query.AelPlaceholderBinderTest;
 import com.aerospike.client.sdk.query.FilterOverrideTest;
 import com.aerospike.client.sdk.query.FilterWireRangeTest;
 import com.aerospike.client.sdk.query.IndexProbePlannerRoutingTest;
 import com.aerospike.client.sdk.query.IndexProbePlannerWhereFlagsTest;
-import com.aerospike.client.sdk.query.QueryIndexFilterWireTest;
 import com.aerospike.client.sdk.query.QueryHintTest;
+import com.aerospike.client.sdk.query.QueryIndexFilterWireTest;
 import com.aerospike.client.sdk.query.QueryTopKValidationTest;
 import com.aerospike.client.sdk.query.SortPropertiesValidationTest;
 import com.aerospike.client.sdk.query.TopKMergeTest;
 import com.aerospike.client.sdk.query.TopKMergingRecordStreamTest;
-import com.aerospike.client.sdk.tend.PartitionParserFullOwnerTest;
-import com.aerospike.client.sdk.vector.VectorTest;
 import com.aerospike.client.sdk.query.plan.IndexRangeWireTest;
 import com.aerospike.client.sdk.query.plan.QueryPlanTest;
 import com.aerospike.client.sdk.query.plan.QueryWhereWireTest;
+import com.aerospike.client.sdk.tend.PartitionParserFullOwnerTest;
 import com.aerospike.client.sdk.util.PackerTest;
+import com.aerospike.client.sdk.vector.VectorTest;
 
 @Suite
 @SelectClasses({
@@ -97,6 +99,8 @@ import com.aerospike.client.sdk.util.PackerTest;
     QueryWhereWireTest.class,
     SortPropertiesValidationTest.class,
     StringApiPackagingTest.class,
+    SystemBehaviorTest.class,
+    TlsRejectedConnectionTest.class,
     TopKMergeTest.class,
     TopKMergingRecordStreamTest.class,
     WriteKindTest.class,

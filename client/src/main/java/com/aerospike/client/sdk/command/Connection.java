@@ -35,12 +35,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.naming.directory.Attribute;
 import javax.naming.ldap.LdapName;
 import javax.naming.ldap.Rdn;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.security.auth.x500.X500Principal;
@@ -717,7 +719,62 @@ public final class Connection implements Closeable {
     }
 
     public int read(byte[] buffer, int pos, int length) throws IOException {
-        return in.read(buffer, pos, length);
+        int count = in.read(buffer, pos, length);
+
+        if (count > 0) {
+            received = true;
+        }
+        return count;
+    }
+
+    /**
+     * Return true when the server rejected this TLS connection before reading any command sent on
+     * it: the read failed on a fatal TLS alert, received from the server, that rejects the client
+     * certificate or the handshake, and no byte of a response has been received on this connection.
+     * <p>
+     * Over TLS 1.3 the client completes its side of the handshake before the server verifies the
+     * client certificate, so the server's rejection arrives as an alert on the connection's first
+     * read. The server verifies the certificate before it reads application data, so a command
+     * sent on a rejected connection is never processed.
+     * <p>
+     * TLS errors the client detects itself, such as a bad record MAC, are not a rejection: the
+     * server may have processed the command.
+     */
+    public boolean isRejectedBeforeResponse(IOException e) {
+        if (received || ! (socket instanceof SSLSocket)) {
+            return false;
+        }
+
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SSLException && isRejectionAlert(t.getMessage())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The JDK's message for a fatal alert received from the peer. JDK 11 and later prefix it with
+     * the alert name in parentheses.
+     */
+    private static final Pattern RECEIVED_ALERT = Pattern.compile("Received fatal alert: ([a-z_]+)");
+
+    /**
+     * TLS alerts a server sends when it rejects the client certificate or the handshake.
+     */
+    private static final Set<String> REJECTION_ALERTS = Set.of(
+        "handshake_failure", "bad_certificate", "unsupported_certificate", "certificate_revoked",
+        "certificate_expired", "certificate_unknown", "unknown_ca", "access_denied",
+        "certificate_required"
+    );
+
+    private static boolean isRejectionAlert(String message) {
+        if (message == null) {
+            return false;
+        }
+
+        Matcher matcher = RECEIVED_ALERT.matcher(message);
+        return matcher.find() && REJECTION_ALERTS.contains(matcher.group(1));
     }
 
     public Pool getPool() {
