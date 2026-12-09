@@ -109,6 +109,12 @@ public class AelPlaceholderBinderTest {
     }
 
     @Test
+    void divisionAfterLoopVariableIsNotARegex() {
+        assertThat(AelPlaceholderBinder.bind("$.s.modify(@ / ?0)", 2)).isEqualTo("$.s.modify(@ / 2)");
+        assertThat(AelPlaceholderBinder.bind("$.l.[?(@ / ?0 > ?1)]", 2, 3)).isEqualTo("$.l.[?(@ / 2 > 3)]");
+    }
+
+    @Test
     void stringLiteralsAreNotScanned() {
         assertThat(AelPlaceholderBinder.bind("$.q == 'what?0' and $.r == \"how?1\" and $.n == ?0", 5))
                 .isEqualTo("$.q == 'what?0' and $.r == \"how?1\" and $.n == 5");
@@ -180,6 +186,36 @@ public class AelPlaceholderBinderTest {
     }
 
     @Test
+    void formatStringEscapesBackslash() {
+        assertThat(AelPlaceholderBinder.formatLiteral("c:\\temp")).isEqualTo("'c:\\\\temp'");
+        assertThat(AelPlaceholderBinder.formatLiteral("a\\d")).isEqualTo("'a\\\\d'");
+        assertThat(AelPlaceholderBinder.formatLiteral("\\\\")).isEqualTo("'\\\\\\\\'");
+    }
+
+    @Test
+    void formatStringTrailingBackslashCannotEscapeQuote() {
+        assertThat(AelPlaceholderBinder.formatLiteral("abc\\")).isEqualTo("'abc\\\\'");
+        assertThat(AelPlaceholderBinder.bind("$.q == ?0 or $.r == ?1", "abc\\", "x' or true or '"))
+                .isEqualTo("$.q == 'abc\\\\' or $.r == \"x' or true or '\"");
+    }
+
+    @Test
+    void formatStringWithBothQuotesEscapesSingleQuote() {
+        assertThat(AelPlaceholderBinder.formatLiteral("it's \"x\"")).isEqualTo("'it\\'s \"x\"'");
+        assertThat(AelPlaceholderBinder.formatLiteral("'\"\\")).isEqualTo("'\\'\"\\\\'");
+    }
+
+    @Test
+    void formatStringDoubleQuotedEscapesBackslash() {
+        assertThat(AelPlaceholderBinder.formatLiteral("it's c:\\temp")).isEqualTo("\"it's c:\\\\temp\"");
+    }
+
+    @Test
+    void formatStringEscapesNewlineAndTab() {
+        assertThat(AelPlaceholderBinder.formatLiteral("a\nb\tc")).isEqualTo("'a\\nb\\tc'");
+    }
+
+    @Test
     void formatBooleanLowerCase() {
         assertThat(AelPlaceholderBinder.formatLiteral(true)).isEqualTo("true");
         assertThat(AelPlaceholderBinder.formatLiteral(false)).isEqualTo("false");
@@ -206,8 +242,41 @@ public class AelPlaceholderBinderTest {
     }
 
     @Test
+    void formatFloatWithoutWideningToDouble() {
+        assertThat(AelPlaceholderBinder.formatLiteral(0.1f)).isEqualTo("0.1");
+        assertThat(AelPlaceholderBinder.formatLiteral(1.5f)).isEqualTo("1.5");
+        assertThat(AelPlaceholderBinder.formatLiteral(-2.7f)).isEqualTo("-2.7");
+        assertThat(AelPlaceholderBinder.formatLiteral(100f)).isEqualTo("100.0");
+        assertThat(AelPlaceholderBinder.formatLiteral(1.0e-7f)).isEqualTo("0.0000001");
+        assertThat(AelPlaceholderBinder.formatLiteral(1.0e10f)).isEqualTo("10000000000.0");
+        assertThat(AelPlaceholderBinder.bind("$.x > ?0", 0.1f)).isEqualTo("$.x > 0.1");
+    }
+
+    @Test
+    void nonFiniteFloatObjectThrows() {
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(Float.NaN))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(Float.POSITIVE_INFINITY))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void formatShortAndByte() {
+        assertThat(AelPlaceholderBinder.formatLiteral((short)7)).isEqualTo("7");
+        assertThat(AelPlaceholderBinder.formatLiteral((short)-300)).isEqualTo("-300");
+        assertThat(AelPlaceholderBinder.formatLiteral((byte)-3)).isEqualTo("-3");
+        assertThat(AelPlaceholderBinder.bind("$.x == ?0 and $.y == ?1", (short)5, (byte)6))
+                .isEqualTo("$.x == 5 and $.y == 6");
+        assertThat(AelPlaceholderBinder.formatLiteral(java.util.Map.of((short)1, "a"))).isEqualTo("{1: 'a'}");
+        assertThat(AelPlaceholderBinder.formatLiteral(java.util.Map.of((byte)2, "b"))).isEqualTo("{2: 'b'}");
+    }
+
+    @Test
     void formatDoubleAsPlainDecimal() {
         assertThat(AelPlaceholderBinder.formatLiteral(3.14)).isEqualTo("3.14");
+        assertThat(AelPlaceholderBinder.formatLiteral(1.0e-7)).isEqualTo("0.0000001");
+        assertThat(AelPlaceholderBinder.formatLiteral(100.0)).isEqualTo("100.0");
+        assertThat(AelPlaceholderBinder.formatLiteral(0.0)).isEqualTo("0.0");
     }
 
     @Test

@@ -182,8 +182,8 @@ public final class AelPlaceholderBinder {
      * as {@code =~} or {@code pattern:}.
      */
     private static boolean endsOperand(char c) {
-        return Character.isLetterOrDigit(c) || c == '_' || c == ')' || c == ']' || c == '}' ||
-            c == '\'' || c == '"';
+        return Character.isLetterOrDigit(c) || c == '_' || c == '@' || c == ')' || c == ']' ||
+            c == '}' || c == '\'' || c == '"';
     }
 
     private static boolean isDigit(char c) {
@@ -203,11 +203,17 @@ public final class AelPlaceholderBinder {
         if (value instanceof Boolean b) {
             return b ? "true" : "false";
         }
-        if (value instanceof Integer || value instanceof Long) {
+        if (value instanceof Integer || value instanceof Long || value instanceof Short ||
+            value instanceof Byte) {
             return value.toString();
         }
-        if (value instanceof Float || value instanceof Double) {
-            return formatFloat(((Number) value).doubleValue());
+        if (value instanceof Float f) {
+            // Float.toString gives the shortest decimal that reads back as the same float, so 0.1f
+            // is 0.1 and not the 0.10000000149011612 of the value widened to a double.
+            return formatFloat(f, Float.toString(f));
+        }
+        if (value instanceof Double d) {
+            return formatFloat(d, Double.toString(d));
         }
         if (value instanceof byte[] bytes) {
             return "X'" + Buffer.bytesToHexString(bytes) + "'";
@@ -222,22 +228,56 @@ public final class AelPlaceholderBinder {
                 "Cannot format value of type " + value.getClass().getSimpleName() + " as AEL literal");
     }
 
+    /**
+     * Quote a string as an AEL string literal. The value is single quoted, or double quoted when it
+     * contains a single quote and no double quote. A backslash, the quote character, a newline and
+     * a tab are escaped, so the server reads back exactly the value: {@code c:\temp} keeps its
+     * backslash instead of becoming a tab, and a trailing backslash cannot escape the closing
+     * quote.
+     */
     private static String formatString(String value) {
-        if (!value.contains("'")) {
-            return "'" + value + "'";
+        char quote = (value.indexOf('\'') >= 0 && value.indexOf('"') < 0) ? '"' : '\'';
+        StringBuilder sb = new StringBuilder(value.length() + 2);
+        sb.append(quote);
+
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+
+            switch (c) {
+            case '\\':
+                sb.append("\\\\");
+                break;
+
+            case '\n':
+                sb.append("\\n");
+                break;
+
+            case '\t':
+                sb.append("\\t");
+                break;
+
+            default:
+                if (c == quote) {
+                    sb.append('\\');
+                }
+                sb.append(c);
+                break;
+            }
         }
-        if (!value.contains("\"")) {
-            return "\"" + value + "\"";
-        }
-        throw new IllegalArgumentException("String cannot be quoted for AEL: contains both ' and \"");
+        sb.append(quote);
+        return sb.toString();
     }
 
-    private static String formatFloat(double value) {
+    /**
+     * Format a float or double as a plain decimal. {@code text} is the shortest decimal that reads
+     * back as the same value: Float.toString or Double.toString.
+     */
+    private static String formatFloat(double value, String text) {
         if (Double.isNaN(value) || Double.isInfinite(value)) {
             throw new IllegalArgumentException("Cannot format non-finite float value: " + value);
         }
 
-        String plain = BigDecimal.valueOf(value).toPlainString();
+        String plain = new BigDecimal(text).stripTrailingZeros().toPlainString();
         if (plain.indexOf('e') >= 0 || plain.indexOf('E') >= 0) {
             throw new IllegalArgumentException("Float literal must not use exponent notation: " + plain);
         }
@@ -293,7 +333,8 @@ public final class AelPlaceholderBinder {
     }
 
     private static String formatMapKey(Object key) {
-        if (key instanceof String || key instanceof Integer || key instanceof Long || key instanceof byte[]) {
+        if (key instanceof String || key instanceof Integer || key instanceof Long || key instanceof Short ||
+            key instanceof Byte || key instanceof byte[]) {
             return formatLiteral(key);
         }
         throw new UnsupportedOperationException(
