@@ -331,7 +331,7 @@ public final class SeedRefresher {
             if (log.isErrorEnabled()) {
                 log.atError()
                     .log("Seed candidate provider exceeded tend deadline " + count +
-                        " consecutive times. Provider disabled for this client and initial seeds restored");
+                        " consecutive times. Provider disabled for this client and the last published seed list kept");
             }
         }
     }

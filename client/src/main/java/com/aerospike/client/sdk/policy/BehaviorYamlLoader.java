@@ -59,6 +59,8 @@ public class BehaviorYamlLoader {
 
     static {
         LoaderOptions loaderOptions = new LoaderOptions();
+        // Enum values are matched without regard to case, so merge, MERGE and Merge are the same.
+        loaderOptions.setEnumCaseSensitive(false);
         CustomConstructor constructor = new CustomConstructor(BehaviorYamlConfig.class, loaderOptions);
         yaml = new Yaml(constructor);
     }
@@ -87,9 +89,10 @@ public class BehaviorYamlLoader {
                 ScalarNode scalarNode = (ScalarNode) node;
                 String value = scalarNode.getValue();
 
-                // Try to detect if this is a Duration value based on format.
-                // Skip String properties (e.g. "10mb" sizes), which are parsed by the loader.
-                if (node.getType() != String.class && isDurationValue(value)) {
+                // Try to detect if this is a Duration value based on format. Only Duration
+                // properties are converted: String properties (e.g. "10mb" sizes) are parsed by the
+                // loader, and free-form values (discovery options) are passed through unchanged.
+                if (node.getType() == Duration.class && isDurationValue(value)) {
                     return DurationConstruct.parseDuration(value);
                 }
             }
@@ -677,6 +680,15 @@ public class BehaviorYamlLoader {
         if (config.getDiscovery() != null) {
             BehaviorYamlConfig.SystemDiscoveryConfig discoveryConfig = config.getDiscovery();
             builder.discovery (ops -> {
+                if (discoveryConfig.getProvider() != null) {
+                    ops.provider(discoveryConfig.getProvider());
+                }
+                if (discoveryConfig.getOptions() != null) {
+                    ops.options(discoveryConfig.getOptions());
+                }
+                if (discoveryConfig.getExecutionMode() != null) {
+                    ops.executionMode(discoveryConfig.getExecutionMode());
+                }
                 if (discoveryConfig.getMergePolicy() != null) {
                     ops.mergePolicy(discoveryConfig.getMergePolicy());
                 }
@@ -742,6 +754,9 @@ public class BehaviorYamlLoader {
         if (config.getTranslation() != null) {
             BehaviorYamlConfig.SystemTranslationConfig translationConfig = config.getTranslation();
             builder.translation(ops -> {
+                if (translationConfig.getProvider() != null) {
+                    ops.provider(translationConfig.getProvider());
+                }
                 if (translationConfig.getOnMiss() != null) {
                     ops.onMiss(translationConfig.getOnMiss());
                 }

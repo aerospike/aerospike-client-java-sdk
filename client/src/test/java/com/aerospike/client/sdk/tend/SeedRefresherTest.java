@@ -201,7 +201,9 @@ public class SeedRefresherTest {
 		assertTrue(r.isTripped());
 		Host[] published = snapshot.get();
 		assertArrayEquals(new Host[] {B}, published);
-		assertEquals(1, logged("ERROR").size(), logged("ERROR").toString());
+		assertEquals(List.of("Seed candidate provider exceeded tend deadline " + SeedRefresher.MAX_OVERRUNS +
+			" consecutive times. Provider disabled for this client and the last published seed list kept"),
+			logged("ERROR"));
 
 		provider.sleepMillis = 0;
 		provider.result = call -> List.of(C);

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import com.aerospike.client.sdk.discovery.DiscoveryExecutionMode;
 import com.aerospike.client.sdk.discovery.SeedMergePolicy;
 import com.aerospike.client.sdk.discovery.TranslationMissMode;
 import com.aerospike.client.sdk.discovery.AwsEc2TagSeedCandidateProvider.AddressField;
@@ -493,12 +494,36 @@ public class BehaviorYamlConfig {
     }
 
     public static class SystemDiscoveryConfig {
+        private String provider;
+        private Map<String,Object> options;
+        private DiscoveryExecutionMode executionMode;
         private SeedMergePolicy mergePolicy;
         private Duration refreshInterval;
         private Duration refreshTimeout;
         private Duration tendRefreshDeadline;
         private DnsConfig dns;
         private AwsConfig aws;
+
+        public String getProvider() {
+            return provider;
+        }
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public Map<String, Object> getOptions() {
+            return options;
+        }
+        public void setOptions(Map<String, Object> options) {
+            this.options = options;
+        }
+
+        public DiscoveryExecutionMode getExecutionMode() {
+            return executionMode;
+        }
+        public void setExecutionMode(DiscoveryExecutionMode executionMode) {
+            this.executionMode = executionMode;
+        }
 
         public SeedMergePolicy getMergePolicy() {
             return mergePolicy;
@@ -646,10 +671,18 @@ public class BehaviorYamlConfig {
     }
 
     public static class SystemTranslationConfig {
+        private String provider;
         private TranslationMissMode onMiss;
         private Map<String,String> staticMap;
         private Map<String,String> portMap;
         private Boolean useServicesAlternate;
+
+        public String getProvider() {
+            return provider;
+        }
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
 
         public TranslationMissMode getOnMiss() {
             return onMiss;

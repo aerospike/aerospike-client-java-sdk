@@ -173,7 +173,9 @@ public class SystemSettings {
                 .recordType(DnsSeedCandidateProvider.RecordType.A)
                 .port(3000)
                 .tlsName(null)
-                .timeout(Duration.ofMillis(80))
+                // 0: the default of the execution mode, DnsSeedCandidateProvider.DEFAULT_THREAD_TIMEOUT
+                // or DEFAULT_TEND_TIMEOUT, applied when the seed refresher is created.
+                .timeout(Duration.ZERO)
                 .servers(new ArrayList<>(0))
                 .providerUrl("")
                 .serverCount(0)

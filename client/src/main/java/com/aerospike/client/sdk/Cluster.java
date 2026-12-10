@@ -42,12 +42,17 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.aerospike.client.sdk.discovery.AddressTranslator;
 import com.aerospike.client.sdk.discovery.AwsEc2TagSeedCandidateProvider;
 import com.aerospike.client.sdk.discovery.DiscoverySettings;
 import com.aerospike.client.sdk.discovery.DnsSeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.PassThroughAddressTranslator;
+import com.aerospike.client.sdk.discovery.PortMapAddressTranslator;
 import com.aerospike.client.sdk.discovery.SeedCandidateProvider;
 import com.aerospike.client.sdk.discovery.StaticDiscoveryConfig;
+import com.aerospike.client.sdk.discovery.StaticMapAddressTranslator;
 import com.aerospike.client.sdk.discovery.StaticSeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.StaticTranslationConfig;
 import com.aerospike.client.sdk.discovery.TranslationSettings;
 import com.aerospike.client.sdk.metrics.Histogram;
 import com.aerospike.client.sdk.metrics.IMetricsExporter;
@@ -410,6 +415,10 @@ public class Cluster implements Closeable {
                 ". Must be >= 0");
         }
 
+        // The address translator and the services list are chosen when the cluster is created.
+        TranslationSettings ts = settings.getTranslation();
+        AddressTranslator translator = update ? null : createTranslator(ts);
+
         try {
             if (! update || ! ds.equals(effectiveSystemSettings.getDiscovery())) {
                 provider = createSeedProvider(ds);
@@ -468,8 +477,21 @@ public class Cluster implements Closeable {
             def.maxSocketIdleNanosTran = settings.getMaximumSocketIdleTimeOnCheckout().toNanos();
         }
 
-        TranslationSettings ts = settings.getTranslation();
         def.translationOnMiss = ts.getOnMiss();
+
+        if (! update) {
+            if (translator != null) {
+                def.addressTranslator = translator;
+            }
+            else if (! isEmpty(ts.getStaticMap())) {
+                // A static_map without a provider is the ipMap.
+                def.ipMap = ts.getStaticMap();
+            }
+
+            if (ts.getUseServicesAlternate() != null) {
+                def.useServicesAlternate = ts.getUseServicesAlternate();
+            }
+        }
 
         if (refresher != null) {
             def.seedCandidateProvider = provider;
@@ -520,7 +542,7 @@ public class Cluster implements Closeable {
     private SeedCandidateProvider createSeedProvider(DiscoverySettings ds) {
         String provider = ds.getProvider();
 
-        if (provider.length() == 0) {
+        if (provider.length() == 0 || provider.equals(StaticDiscoveryConfig.STATIC)) {
             return new StaticSeedCandidateProvider(def.getHosts());
         }
 
@@ -531,7 +553,95 @@ public class Cluster implements Closeable {
         if (provider.equals(StaticDiscoveryConfig.AWS_TAGS)) {
             return new AwsEc2TagSeedCandidateProvider(ds.getAws());
         }
-        return buildSeedProvider(provider, ds.getOptions(), ds.getProviderFactories());
+
+        Map<String,Function<Map<String,Object>,SeedCandidateProvider>> factories = ds.getProviderFactories();
+
+        if (factories == null || ! factories.containsKey(provider)) {
+            List<String> valid = new ArrayList<>(StaticDiscoveryConfig.PROVIDERS);
+
+            if (factories != null) {
+                valid.addAll(factories.keySet());
+            }
+            throw new AerospikeException("Invalid discovery provider '" + provider + "': valid values: " +
+                String.join(", ", valid));
+        }
+        return buildSeedProvider(provider, ds.getOptions(), factories);
+    }
+
+    /**
+     * Return the address translator selected by the translation system settings, or null when
+     * they select none. With no provider, a port_map selects port-map, and a static_map is applied
+     * as the ipMap, or selects static-map when a translator was set in code. A selected translator
+     * replaces one set with {@link ClusterDefinition#addressTranslator}, as system settings take
+     * priority over code.
+     */
+    private AddressTranslator createTranslator(TranslationSettings ts) {
+        String provider = (ts.getProvider() != null)? ts.getProvider() : "";
+        Map<String,String> staticMap = ts.getStaticMap();
+        Map<String,String> portMap = ts.getPortMap();
+
+        if (provider.isEmpty()) {
+            if (! isEmpty(staticMap) && ! isEmpty(portMap)) {
+                throw new AerospikeException("Invalid translation settings: static_map and port_map are both set. " +
+                    "Set translation provider to " + StaticTranslationConfig.STATIC_MAP + " or " +
+                    StaticTranslationConfig.PORT_MAP);
+            }
+
+            if (! isEmpty(portMap)) {
+                provider = StaticTranslationConfig.PORT_MAP;
+            }
+            else if (! isEmpty(staticMap) && def.addressTranslator != null) {
+                // The static_map must replace the translator set in code, which an ipMap would not.
+                provider = StaticTranslationConfig.STATIC_MAP;
+            }
+            else {
+                return null;
+            }
+        }
+
+        AddressTranslator translator;
+
+        switch (provider) {
+        case StaticTranslationConfig.STATIC_MAP:
+            ignoredMap("port_map", portMap, provider);
+            translator = new StaticMapAddressTranslator(isEmpty(staticMap)? Map.of() : staticMap);
+            break;
+
+        case StaticTranslationConfig.PORT_MAP:
+            ignoredMap("static_map", staticMap, provider);
+            translator = new PortMapAddressTranslator(isEmpty(portMap)? Map.of() : portMap);
+            break;
+
+        case StaticTranslationConfig.PASS_THROUGH:
+            ignoredMap("static_map", staticMap, provider);
+            ignoredMap("port_map", portMap, provider);
+            translator = PassThroughAddressTranslator.INSTANCE;
+            break;
+
+        default:
+            throw new AerospikeException("Invalid translation provider '" + provider + "': valid values: " +
+                String.join(", ", StaticTranslationConfig.PROVIDERS));
+        }
+
+        if (def.addressTranslator != null && log.isInfoEnabled()) {
+            log.atInfo()
+                .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                .log("Address translator " + provider + " from the translation settings replaces the " +
+                    "address translator set on the cluster definition");
+        }
+        return translator;
+    }
+
+    private void ignoredMap(String name, Map<String,String> map, String provider) {
+        if (! isEmpty(map) && log.isWarnEnabled()) {
+            log.atWarn()
+                .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                .log("Translation " + name + " is ignored: translation provider is " + provider);
+        }
+    }
+
+    private static boolean isEmpty(Map<String,String> map) {
+        return map == null || map.isEmpty();
     }
 
     /**

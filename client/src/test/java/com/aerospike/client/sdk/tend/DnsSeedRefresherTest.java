@@ -113,6 +113,38 @@ public class DnsSeedRefresherTest {
 				.discovery(discovery));
 	}
 
+	/**
+	 * FR-11: a DNS provider with no timeout configured gets 2000 ms in thread mode and 80 ms in tend
+	 * mode, from the cluster's default system settings.
+	 */
+	@Test
+	void unsetTimeoutUsesExecutionModeDefault() throws Exception {
+		dns.a("a.example.com", "10.0.0.2").a("b.example.com", "10.0.0.3");
+
+		for (DiscoveryExecutionMode mode : DiscoveryExecutionMode.values()) {
+			ClusterDefinition def = new ClusterDefinition(new Host("127.0.0.1", 1))
+				.failIfNotConnected(false)
+				.tendTimeout(100)
+				.withSystemSettings(builder -> builder.discovery(ops -> ops
+					.executionMode(mode)
+					.provider(StaticDiscoveryConfig.DNS)
+					.dns(d -> d
+						.names(List.of("a.example.com", "b.example.com"))
+						.servers(List.of(this.dns.address())))));
+
+			try (Cluster cluster = def.connect()) {
+				Field refresherField = Cluster.class.getDeclaredField("seedRefresher");
+				refresherField.setAccessible(true);
+				Field providerField = SeedRefresher.class.getDeclaredField("provider");
+				providerField.setAccessible(true);
+				DnsSeedCandidateProvider provider =
+					(DnsSeedCandidateProvider)providerField.get(refresherField.get(cluster));
+
+				assertEquals((mode == DiscoveryExecutionMode.THREAD)? 2000 : 80, provider.getTimeout(), mode.toString());
+			}
+		}
+	}
+
 	@Test
 	void nxdomainOnEveryNameKeepsPreviousSeedList() throws Exception {
 		dns.a("a.example.com", "10.0.0.2").a("b.example.com", "10.0.0.3");

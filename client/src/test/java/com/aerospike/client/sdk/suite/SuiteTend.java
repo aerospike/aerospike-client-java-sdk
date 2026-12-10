@@ -28,6 +28,7 @@ import com.aerospike.client.sdk.tend.DefaultTranslationTest;
 import com.aerospike.client.sdk.tend.DiscoveryRefreshTest;
 import com.aerospike.client.sdk.tend.DiscoveryRefreshThrowTest;
 import com.aerospike.client.sdk.tend.DiscoveryResultCodeTest;
+import com.aerospike.client.sdk.tend.DiscoveryYamlTest;
 import com.aerospike.client.sdk.tend.DnsSeedRefresherTest;
 import com.aerospike.client.sdk.tend.DuplicateNodeTest;
 import com.aerospike.client.sdk.tend.EndpointSourceListTest;
@@ -47,6 +48,7 @@ import com.aerospike.client.sdk.tend.StaggeredConnectTest;
 import com.aerospike.client.sdk.tend.StaleConnectionRetryTest;
 import com.aerospike.client.sdk.tend.ThreadModeTest;
 import com.aerospike.client.sdk.tend.TranslationCollisionTest;
+import com.aerospike.client.sdk.tend.TranslationSettingsTest;
 import com.aerospike.client.sdk.tend.ZeroNodeReseedTest;
 
 @Suite
@@ -60,6 +62,7 @@ import com.aerospike.client.sdk.tend.ZeroNodeReseedTest;
     DiscoveryRefreshTest.class,
     DiscoveryRefreshThrowTest.class,
     DiscoveryResultCodeTest.class,
+    DiscoveryYamlTest.class,
     DnsSeedRefresherTest.class,
     DuplicateNodeTest.class,
     EndpointSourceListTest.class,
@@ -79,6 +82,7 @@ import com.aerospike.client.sdk.tend.ZeroNodeReseedTest;
     StaleConnectionRetryTest.class,
     ThreadModeTest.class,
     TranslationCollisionTest.class,
+    TranslationSettingsTest.class,
     ZeroNodeReseedTest.class
 })
 public class SuiteTend {

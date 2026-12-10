@@ -349,6 +349,10 @@ public class ClusterDefinition {
      * cluster discovery, which can be useful in certain network configurations
      * or when using service mesh solutions.</p>
      *
+     * <p>YAML key: {@code system: <DEFAULT or cluster name>: translation: use_services_alternate}.
+     * When set, it overrides this method, so YAML can turn the alternate services on or off. It
+     * applies when the cluster is created.</p>
+     *
      * @return this ClusterDefinition for method chaining
      */
     public ClusterDefinition usingServicesAlternate() {
@@ -511,6 +515,9 @@ public class ClusterDefinition {
      * value is the real IP address used to connect to the server.
      * <p>
      * Default: null (no IP address translation)
+     * <p>
+     * YAML key: {@code system: <DEFAULT or cluster name>: translation: static_map}. When set
+     * without a translation provider, it replaces this map.
      */
     public ClusterDefinition ipMap(Map<String,String> ipMap) {
         this.ipMap = ipMap;
@@ -533,9 +540,11 @@ public class ClusterDefinition {
      * Default: null (use {@link com.aerospike.client.sdk.discovery.StaticMapAddressTranslator} with
      * {@link #ipMap})
      * <p>
-     * YAML keys: {@code static.client.translation.provider} ({@code static-map}, {@code port-map} or
-     * {@code pass-through}) with
-     * {@code static.client.translation.static_map} or {@code static.client.translation.port_map}.
+     * YAML keys, under {@code system: <DEFAULT or cluster name>: translation:}: {@code provider}
+     * ({@code static-map}, {@code port-map} or {@code pass-through}) with {@code static_map} or
+     * {@code port_map}. A translator selected in the system settings replaces the one set here, and
+     * applies when the cluster is created. A {@code port_map} without a provider selects
+     * {@code port-map}.
      */
     public ClusterDefinition addressTranslator(AddressTranslator addressTranslator) {
         this.addressTranslator = addressTranslator;

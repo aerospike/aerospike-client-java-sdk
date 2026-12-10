@@ -11,9 +11,24 @@ Discovery is configured with system settings, in code through `ClusterDefinition
 or in the `system` section of the YAML configuration file. Settings named below as
 `discovery.<name>` are set in code with
 `withSystemSettings(builder -> builder.discovery(ops -> ops.<name>(...)))`, and in YAML under
-`system: <DEFAULT or cluster name>: discovery:` with the snake_case key (`refresh_interval`,
-`refresh_timeout`, `tend_refresh_deadline`, `merge_policy`). The execution mode and the provider
-are set in code only.
+`system: <DEFAULT or cluster name>: discovery:` with the snake_case key (`provider`, `options`,
+`execution_mode`, `merge_policy`, `refresh_interval`, `refresh_timeout`, `tend_refresh_deadline`,
+and the `dns:` and `aws:` sections). Enum values are accepted in either case, for example
+`execution_mode: tend` or `TEND`, `merge_policy: discovery_only` and `dns: record_type: a` or `A`.
+A provider factory is registered in code only; the YAML file can then select it by name and pass it
+`options`:
+
+```yaml
+system:
+  DEFAULT:
+    discovery:
+      provider: host-list
+      execution_mode: tend
+      merge_policy: merge
+      options:
+        hosts:
+          - 192.0.2.1:3000
+```
 
 A provider that needs periodic refresh runs in one of two execution modes,
 `discovery.executionMode`:
@@ -52,8 +67,9 @@ not fit a tend deadline must run in `THREAD` mode.
 | `onClusterViewChanged(viewChange)` | The tend thread | When a peers refresh adds or removes a node or changes the address a node advertises; never for the view established at construction. Called only when the translator overrides it | In-memory only, for example dropping cached state. An exception is logged at warning level and does not stop the tend. |
 | `close()` | The tend thread as it exits; the thread that calls `Cluster.close()` when no tend thread runs (`forceSingleNode`); the thread that calls `connect()` when construction fails | Once per cluster, after the tend has stopped and every other call to the translator has returned. Optional: the default does nothing. `Cluster.close()` does not wait for it | Release resources. An exception is logged at warning level and not thrown, and the rest of the shutdown continues. A translator shared by several clusters is closed by each of them. |
 
-A provider factory registered with `discovery.addProviderFactory(name, factory)` is called on the
-thread that calls `connect()`, and again on the thread that applies a system settings update that
+A provider factory registered with `discovery.addProviderFactory(name, factory)` receives the
+`discovery.options` map (YAML `options:`, passed as written: strings, numbers, booleans, lists and
+maps) and is called on the thread that calls `connect()`, and again on the thread that applies a system settings update that
 changes the discovery settings. A translator is an instance passed to
 `ClusterDefinition.addressTranslator()`: build its lookup tables before passing it, so that
 `translate()` only reads them.
@@ -115,7 +131,7 @@ interrupts it, so an overrunning call blocks the tend for its full duration.
 | --- | --- |
 | The call returns within the deadline | Its result is merged into the seed list, see [Merge policy](#merge-policy). The overrun count is reset to 0. |
 | The call takes longer than the deadline (an overrun) | A call that returns successfully is still merged into the seed list. The warning `Seed candidate refresh took 140ms, exceeding tend deadline 100ms. Consecutive overruns: 1` is logged and the overrun is counted. |
-| Three consecutive overruns | The provider is disabled for that cluster instance: it is not called from the tend again. The seed list is reset to the seeds published at construction, and `Seed candidate provider exceeded tend deadline 3 consecutive times. Provider disabled for this client and initial seeds restored` is logged at error level. A new cluster instance starts with no overruns. |
+| Three consecutive overruns | The provider is disabled for that cluster instance: it is not called from the tend again. The seed list is not changed: the list published by the last applied refresh, the late third one included, is kept for the life of the cluster, and `Seed candidate provider exceeded tend deadline 3 consecutive times. Provider disabled for this client and the last published seed list kept` is logged at error level. A new cluster instance starts with no overruns. |
 
 ### Failures and invalid hosts
 
@@ -146,13 +162,18 @@ without these checks. This applies to the built-in providers too.
 | Provider | Periodic refresh | Deadline |
 | --- | --- | --- |
 | `static` (`StaticSeedCandidateProvider`) | No. `needsPeriodicRefresh()` returns false and the provider does no I/O; it is called once, at construction. | None applies. |
-| `dns` (`DnsSeedCandidateProvider`) | Yes, in either mode. `needsPeriodicRefresh()` and `supportsDeadline()` return true, and all I/O of one refresh is bounded by its `timeout` (`discovery.dns.timeout`, default 80 ms). | `timeout` must not exceed `discovery.refreshTimeout` in `THREAD` mode or `discovery.tendRefreshDeadline` in `TEND` mode. This is checked by `connect()`, which fails otherwise: `DNS seed provider timeout 150 must be less or equal to the discovery tend refresh deadline 100`. |
+| `dns` (`DnsSeedCandidateProvider`) | Yes, in either mode. `needsPeriodicRefresh()` and `supportsDeadline()` return true, and all I/O of one refresh is bounded by its `timeout` (`discovery.dns.timeout`, default 2000 ms in `THREAD` mode and 80 ms in `TEND` mode; 0 or unset selects the default of the mode). | `timeout` must not exceed `discovery.refreshTimeout` in `THREAD` mode or `discovery.tendRefreshDeadline` in `TEND` mode. This is checked by `connect()`, which fails otherwise: `DNS seed provider timeout 150 must be less or equal to the discovery tend refresh deadline 100`. |
 | `aws-tags` (`AwsEc2TagSeedCandidateProvider`) | Yes, in `THREAD` mode only. `needsPeriodicRefresh()` returns true and `supportsDeadline()` returns false, so `connect()` fails in `TEND` mode. All I/O of one refresh, the first at `connect()` included, is bounded by its `timeout` (`discovery.aws.timeout`, default 5 s). | `timeout` must not exceed `discovery.refreshTimeout`. This is checked by `connect()`, which fails otherwise: `AWS EC2 seed provider timeout 12000 must be less or equal to the discovery refresh timeout 10000`. |
 
 The built-in providers are selected in code with `discovery.provider(StaticDiscoveryConfig.DNS)` or
-`discovery.provider(StaticDiscoveryConfig.AWS_TAGS)` and configured with `discovery.dns(...)` or
-`discovery.aws(...)`. When no provider is configured (the default, an empty provider name), the
-client uses `StaticSeedCandidateProvider` over the hosts passed to the `ClusterDefinition`.
+`discovery.provider(StaticDiscoveryConfig.AWS_TAGS)`, or in YAML with `provider: dns` or
+`provider: aws-tags`, and configured with `discovery.dns(...)` or `discovery.aws(...)` (YAML `dns:`
+or `aws:`). When no provider is configured (the default, an empty provider name) or the provider is
+`static`, the client uses `StaticSeedCandidateProvider` over the hosts passed to the
+`ClusterDefinition`. Any other name must be registered with `discovery.addProviderFactory()`;
+otherwise `connect()` fails with
+`Invalid discovery provider 'consul': valid values: static, dns, aws-tags`, followed by the
+registered names.
 
 ## Writing a translator
 
@@ -199,6 +220,32 @@ collisions.
 The built-in translators are `StaticMapAddressTranslator` (host to host, used by default over
 `ClusterDefinition.ipMap()`), `PortMapAddressTranslator` (`host:port` or node name to `host:port`)
 and `PassThroughAddressTranslator.INSTANCE` (every advertised address unchanged).
+
+A built-in translator can also be selected in the translation settings, in code with
+`withSystemSettings(builder -> builder.translation(ops -> ops.provider(...)))` or in YAML under
+`system: <DEFAULT or cluster name>: translation:`, for example for servers that advertise a
+client-reachable alternate address per node:
+
+```yaml
+system:
+  DEFAULT:
+    translation:
+      provider: pass-through
+      use_services_alternate: true
+```
+
+| Key | Effect |
+| --- | --- |
+| `provider` | `static-map` (with `static_map`), `port-map` (with `port_map`) or `pass-through`. Any other name fails `connect()` with `Invalid translation provider 'nat': valid values: static-map, port-map, pass-through`. A map that does not belong to the provider is ignored and logged at warning level. |
+| `static_map` | Without a provider, replaces `ClusterDefinition.ipMap()`; when a translator was set with `addressTranslator()`, selects `static-map` instead. |
+| `port_map` | Without a provider, selects `port-map`. Setting both maps without a provider fails `connect()`. |
+| `use_services_alternate` | When set, overrides `ClusterDefinition.usingServicesAlternate()`, so it can turn the alternate services on or off. |
+| `on_miss` | See [Writing a translator](#writing-a-translator). |
+
+A translator selected in the translation settings replaces the one set with
+`ClusterDefinition.addressTranslator()`, as system settings take priority over code. The
+translator and `use_services_alternate` are chosen when the cluster is created; a later system
+settings update does not change them.
 
 ## TLS
 
@@ -251,8 +298,8 @@ For every policy:
   then empty, `connect()` fails with `SEED_DISCOVERY_FAILED` (-27).
 - After construction, the client appends the addresses of the nodes it found to the seed list.
   They are tried on re-seed until a refresh is applied, which replaces the whole list.
-- When the provider is disabled after three consecutive overruns, the seeds published at
-  construction are restored and kept for the life of the cluster.
+- When the provider is disabled after three consecutive overruns, the seed list published by the
+  last applied refresh is kept for the life of the cluster; no earlier list is restored.
 - Without a configured provider, every policy yields the static seeds.
 
 ## DNS lookups

@@ -162,17 +162,23 @@ public class DnsSeedCandidateProviderTest {
 		assertEquals(List.of(new Host("10.0.0.1", 3000)), provider.refreshSeedCandidates(CTX));
 		assertEquals(RecordType.A, provider.getRecordType());
 		assertEquals(DnsSeedCandidateProvider.DEFAULT_PORT, provider.getPort());
-		assertEquals(DnsSeedCandidateProvider.DEFAULT_TEND_TIMEOUT, provider.getTimeout());
+		assertEquals(0, provider.getTimeout(), "unset: the execution mode default applies");
 		assertNull(provider.getTlsName());
 	}
 
 	/**
-	 * The legacy builder left the timeout at 0 by default. The SDK defaults merge in a DNS timeout,
-	 * so 0 is set explicitly here.
+	 * FR-11: with no timeout configured, the provider uses 2000 ms in thread mode and 80 ms in tend
+	 * mode. An explicit 0 means the same.
 	 */
 	@Test
 	void timeoutDefaultsByExecutionMode() {
-		DnsSeedCandidateProvider provider = provider(ops -> ops.timeout(Duration.ZERO), "seeds.example.com");
+		DnsSeedCandidateProvider provider = provider("seeds.example.com");
+
+		assertEquals(0, provider.getTimeout());
+		assertEquals(2000, provider.withModeDefault(DiscoveryExecutionMode.THREAD).getTimeout());
+		assertEquals(80, provider.withModeDefault(DiscoveryExecutionMode.TEND).getTimeout());
+
+		provider = provider(ops -> ops.timeout(Duration.ZERO), "seeds.example.com");
 
 		assertEquals(0, provider.getTimeout());
 		assertEquals(DnsSeedCandidateProvider.DEFAULT_THREAD_TIMEOUT,
