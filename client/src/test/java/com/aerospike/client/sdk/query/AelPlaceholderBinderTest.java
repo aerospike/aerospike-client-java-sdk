@@ -216,6 +216,30 @@ public class AelPlaceholderBinderTest {
     }
 
     @Test
+    void formatStringEscapesCarriageReturnAndNul() {
+        assertThat(AelPlaceholderBinder.formatLiteral("a\r\nb")).isEqualTo("'a\\r\\nb'");
+        assertThat(AelPlaceholderBinder.formatLiteral("a\0b")).isEqualTo("'a\\0b'");
+        assertThat(AelPlaceholderBinder.formatLiteral("\0")).isEqualTo("'\\0'");
+    }
+
+    @Test
+    void formatStringNulBeforeDigitUsesHexEscape() {
+        assertThat(AelPlaceholderBinder.formatLiteral("a\u00001")).isEqualTo("'a\\x001'");
+    }
+
+    @Test
+    void formatStringEscapesOtherControlCharactersAsHex() {
+        assertThat(AelPlaceholderBinder.formatLiteral("\u0001\u001b[0m\u007f"))
+                .isEqualTo("'\\x01\\x1B[0m\\x7F'");
+    }
+
+    @Test
+    void formatStringKeepsNonControlCharacters() {
+        assertThat(AelPlaceholderBinder.formatLiteral("caf\u00e9 \u03a9 \ud83d\ude00"))
+                .isEqualTo("'caf\u00e9 \u03a9 \ud83d\ude00'");
+    }
+
+    @Test
     void formatBooleanLowerCase() {
         assertThat(AelPlaceholderBinder.formatLiteral(true)).isEqualTo("true");
         assertThat(AelPlaceholderBinder.formatLiteral(false)).isEqualTo("false");
@@ -257,6 +281,39 @@ public class AelPlaceholderBinderTest {
         assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(Float.NaN))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(Float.POSITIVE_INFINITY))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void floatLiteralLongerThanServerLimitThrows() {
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(1.0e100))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("longer than 64 characters");
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(1.0e-100))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("longer than 64 characters");
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(Double.MAX_VALUE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(Double.MIN_VALUE))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void everyFloatFitsTheServerLimit() {
+        assertThat(AelPlaceholderBinder.formatLiteral(Float.MAX_VALUE)).hasSize(41);
+        assertThat(AelPlaceholderBinder.formatLiteral(-Float.MIN_VALUE)).hasSize(49);
+    }
+
+    @Test
+    void floatLiteralAtServerLimitIsAccepted() {
+        // 61 digits, a point and a zero: 63 characters.
+        assertThat(AelPlaceholderBinder.formatLiteral(1.0e60)).hasSize(63).endsWith(".0");
+        // A sign, 62 digits, a point and a zero: 65 characters.
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(-1.0e61))
+                .isInstanceOf(IllegalArgumentException.class);
+        // 0., 61 zeros and a 1: 64 characters.
+        assertThat(AelPlaceholderBinder.formatLiteral(1.0e-62)).hasSize(64).startsWith("0.");
+        assertThatThrownBy(() -> AelPlaceholderBinder.formatLiteral(1.0e-63))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

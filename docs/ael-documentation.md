@@ -86,6 +86,9 @@ Escape sequences inside quoted strings:
 | `\\` | Literal backslash |
 | `\n` | Newline |
 | `\t` | Tab |
+| `\r` | Carriage return |
+| `\0` | NUL character |
+| `\xHH` | Character with hex code `HH` (two hex digits) |
 | `\"` | Double quote (only needed inside double-quoted strings) |
 | `\'` | Single quote (only needed inside single-quoted strings) |
 
@@ -966,10 +969,10 @@ Every placeholder in the expression must have a non-null value; a missing one fa
 
 | Java type | AEL literal | Example |
 |-----------|-------------|---------|
-| `String` | Single quoted, or double quoted when it contains `'` and no `"`. `\`, the quote character, newline and tab are escaped. | `c:\temp` → `'c:\\temp'`, `it's` → `"it's"` |
+| `String` | Single quoted, or double quoted when it contains `'` and no `"`. `\` and the quote character are escaped; control characters become `\n`, `\t`, `\r`, `\0` or `\xHH`. | `c:\temp` → `'c:\\temp'`, `it's` → `"it's"` |
 | `Boolean` | `true` / `false` | `true` |
 | `Integer`, `Long`, `Short`, `Byte` | Decimal integer | `42` |
-| `Double`, `Float` | Plain decimal with a fraction, no exponent; a `Float` keeps its own shortest form (`0.1f` → `0.1`). NaN and infinity are rejected. | `1e-7` → `0.0000001`, `100.0` |
+| `Double`, `Float` | Plain decimal with a fraction, no exponent; a `Float` keeps its own shortest form (`0.1f` → `0.1`). NaN, infinity, and a `Double` whose plain decimal is longer than 64 characters (such as `1e100` or `1e-100`) are rejected. | `1e-7` → `0.0000001`, `100.0` |
 | `byte[]` | BLOB literal | `X'010203'` |
 | `List` | List of the formatted elements | `[1, 'a']` |
 | `Map` | Map sorted by key; keys may be `String`, `Integer`, `Long`, `Short`, `Byte` or `byte[]` | `{'a': 1, 'b': 2}` |

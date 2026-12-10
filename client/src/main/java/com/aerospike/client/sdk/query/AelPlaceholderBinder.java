@@ -37,6 +37,13 @@ import com.aerospike.client.sdk.command.Buffer;
  */
 public final class AelPlaceholderBinder {
 
+    /**
+     * Maximum length in characters of a number literal the server accepts.
+     */
+    static final int MAX_NUMBER_LENGTH = 64;
+
+    private static final char[] HEX = "0123456789ABCDEF".toCharArray();
+
     private AelPlaceholderBinder() {
     }
 
@@ -230,10 +237,10 @@ public final class AelPlaceholderBinder {
 
     /**
      * Quote a string as an AEL string literal. The value is single quoted, or double quoted when it
-     * contains a single quote and no double quote. A backslash, the quote character, a newline and
-     * a tab are escaped, so the server reads back exactly the value: {@code c:\temp} keeps its
-     * backslash instead of becoming a tab, and a trailing backslash cannot escape the closing
-     * quote.
+     * contains a single quote and no double quote. A backslash and the quote character are escaped,
+     * so the server reads back exactly the value: {@code c:\temp} keeps its backslash instead of
+     * becoming a tab, and a trailing backslash cannot escape the closing quote. Control characters
+     * are escaped as {@code \n}, {@code \t}, {@code \r}, {@code \0} or {@code \xHH}.
      */
     private static String formatString(String value) {
         char quote = (value.indexOf('\'') >= 0 && value.indexOf('"') < 0) ? '"' : '\'';
@@ -256,11 +263,26 @@ public final class AelPlaceholderBinder {
                 sb.append("\\t");
                 break;
 
+            case '\r':
+                sb.append("\\r");
+                break;
+
+            case '\0':
+                // \x00 when a digit follows, so the digit is not read as part of the escape.
+                boolean digitNext = i + 1 < value.length() && isDigit(value.charAt(i + 1));
+                sb.append(digitNext ? "\\x00" : "\\0");
+                break;
+
             default:
                 if (c == quote) {
-                    sb.append('\\');
+                    sb.append('\\').append(c);
                 }
-                sb.append(c);
+                else if (c < 0x20 || c == 0x7F) {
+                    sb.append("\\x").append(HEX[c >> 4]).append(HEX[c & 0xF]);
+                }
+                else {
+                    sb.append(c);
+                }
                 break;
             }
         }
@@ -269,8 +291,12 @@ public final class AelPlaceholderBinder {
     }
 
     /**
-     * Format a float or double as a plain decimal. {@code text} is the shortest decimal that reads
-     * back as the same value: Float.toString or Double.toString.
+     * Format a float or double as a plain decimal, which never has an exponent. {@code text} is the
+     * shortest decimal that reads back as the same value: Float.toString or Double.toString.
+     *
+     * @throws IllegalArgumentException if the value is not finite, or its plain decimal is longer
+     *     than the server accepts for a number ({@link #MAX_NUMBER_LENGTH} characters), as for very
+     *     large or very small magnitudes such as 1e100 or 1e-100
      */
     private static String formatFloat(double value, String text) {
         if (Double.isNaN(value) || Double.isInfinite(value)) {
@@ -278,17 +304,15 @@ public final class AelPlaceholderBinder {
         }
 
         String plain = new BigDecimal(text).stripTrailingZeros().toPlainString();
-        if (plain.indexOf('e') >= 0 || plain.indexOf('E') >= 0) {
-            throw new IllegalArgumentException("Float literal must not use exponent notation: " + plain);
-        }
 
-        if (!plain.contains(".")) {
+        if (plain.indexOf('.') < 0) {
             plain = plain + ".0";
         }
-        else if (plain.endsWith(".")) {
-            plain = plain + "0";
-        }
 
+        if (plain.length() > MAX_NUMBER_LENGTH) {
+            throw new IllegalArgumentException("Float value " + text + " is longer than " + MAX_NUMBER_LENGTH +
+                " characters as an AEL literal: " + plain);
+        }
         return plain;
     }
 
