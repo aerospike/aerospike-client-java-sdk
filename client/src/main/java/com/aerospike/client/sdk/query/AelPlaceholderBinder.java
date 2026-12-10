@@ -21,8 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.aerospike.client.sdk.AerospikeComparator;
 import com.aerospike.client.sdk.command.Buffer;
@@ -30,11 +28,21 @@ import com.aerospike.client.sdk.command.Buffer;
 /**
  * Client-side substitution of {@code ?0}, {@code ?1}, ... placeholders in AEL templates.
  * Bound values are formatted as valid AEL literals before the expression is sent to the server.
+ * <p>
+ * The template is scanned once. A {@code ?} followed by digits is a placeholder only outside
+ * string literals ({@code '...'}, {@code "..."}), regex literals ({@code /.../}) and block
+ * comments (<code>/* ... *&#47;</code>), which are copied unchanged. So {@code 'what?0'} and
+ * {@code /012?3/} keep their {@code ?}. Bound values are not scanned again, so a string value
+ * that contains {@code ?5} is sent as it is.
  */
 public final class AelPlaceholderBinder {
 
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\?(\\d+)");
-    private static final Pattern REMAINING_PLACEHOLDER = Pattern.compile("\\?\\d+");
+    /**
+     * Maximum length in characters of a number literal the server accepts.
+     */
+    static final int MAX_NUMBER_LENGTH = 64;
+
+    private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 
     private AelPlaceholderBinder() {
     }
@@ -52,26 +60,141 @@ public final class AelPlaceholderBinder {
         }
         Object[] values = params != null ? params : new Object[0];
 
-        Matcher matcher = PLACEHOLDER.matcher(template);
-        StringBuffer sb = new StringBuffer();
+        StringBuilder sb = new StringBuilder(template.length() + 16);
+        int length = template.length();
+        int i = 0;
 
-        while (matcher.find()) {
-            int index = Integer.parseInt(matcher.group(1));
-            if (index < 0 || index >= values.length || values[index] == null) {
-                throw new IllegalArgumentException("Missing value for placeholder ?" + index);
+        // Last character outside whitespace and comments, to tell a regex literal from division.
+        char previous = 0;
+
+        while (i < length) {
+            char c = template.charAt(i);
+
+            if (c == '\'' || c == '"') {
+                int end = endOfQuoted(template, i, c);
+                sb.append(template, i, end);
+                previous = c;
+                i = end;
             }
-            String replacement = formatLiteral(values[index]);
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+            else if (c == '/' && i + 1 < length && template.charAt(i + 1) == '*') {
+                int end = template.indexOf("*/", i + 2);
+                end = (end < 0) ? length : end + 2;
+                sb.append(template, i, end);
+                i = end;
+            }
+            else if (c == '/' && ! endsOperand(previous)) {
+                int end = endOfRegex(template, i);
+                sb.append(template, i, end);
+                previous = '/';
+                i = end;
+            }
+            else if (c == '?' && i + 1 < length && isDigit(template.charAt(i + 1))) {
+                int end = i + 1;
+
+                while (end < length && isDigit(template.charAt(end))) {
+                    end++;
+                }
+                sb.append(formatLiteral(value(values, template.substring(i + 1, end))));
+                previous = '0';
+                i = end;
+            }
+            else {
+                sb.append(c);
+
+                if (! Character.isWhitespace(c)) {
+                    previous = c;
+                }
+                i++;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static Object value(Object[] values, String digits) {
+        int index;
+
+        try {
+            index = Integer.parseInt(digits);
+        }
+        catch (NumberFormatException nfe) {
+            index = -1;
         }
 
-        matcher.appendTail(sb);
-        String result = sb.toString();
-
-        if (REMAINING_PLACEHOLDER.matcher(result).find()) {
-            throw new IllegalArgumentException("Unsubstituted placeholders remain in AEL template");
+        if (index < 0 || index >= values.length || values[index] == null) {
+            throw new IllegalArgumentException("Missing value for placeholder ?" + digits);
         }
+        return values[index];
+    }
 
-        return result;
+    /**
+     * Return the index after the string literal that starts with the quote at {@code start}. A
+     * backslash escapes the next character. An unterminated literal ends at the end of the
+     * template; the server reports it.
+     */
+    private static int endOfQuoted(String template, int start, char quote) {
+        int length = template.length();
+        int i = start + 1;
+
+        while (i < length) {
+            char c = template.charAt(i);
+
+            if (c == '\\') {
+                i += 2;
+            }
+            else if (c == quote) {
+                return i + 1;
+            }
+            else {
+                i++;
+            }
+        }
+        return length;
+    }
+
+    /**
+     * Return the index after the regex literal that starts with the slash at {@code start},
+     * before any flags. A backslash escapes the next character, and a slash inside a character
+     * class does not end the literal. An unterminated literal ends at the end of the template.
+     */
+    private static int endOfRegex(String template, int start) {
+        int length = template.length();
+        int i = start + 1;
+        boolean inClass = false;
+
+        while (i < length) {
+            char c = template.charAt(i);
+
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+
+            if (c == '[') {
+                inClass = true;
+            }
+            else if (c == ']') {
+                inClass = false;
+            }
+            else if (c == '/' && ! inClass) {
+                return i + 1;
+            }
+            i++;
+        }
+        return length;
+    }
+
+    /**
+     * Return true when {@code c} can end an operand, so a following {@code /} is division and
+     * does not start a regex literal. A regex literal follows an operator or punctuation, such
+     * as {@code =~} or {@code pattern:}.
+     */
+    private static boolean endsOperand(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '@' || c == ')' || c == ']' ||
+            c == '}' || c == '\'' || c == '"';
+    }
+
+    private static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
     }
 
     /**
@@ -87,11 +210,17 @@ public final class AelPlaceholderBinder {
         if (value instanceof Boolean b) {
             return b ? "true" : "false";
         }
-        if (value instanceof Integer || value instanceof Long) {
+        if (value instanceof Integer || value instanceof Long || value instanceof Short ||
+            value instanceof Byte) {
             return value.toString();
         }
-        if (value instanceof Float || value instanceof Double) {
-            return formatFloat(((Number) value).doubleValue());
+        if (value instanceof Float f) {
+            // Float.toString gives the shortest decimal that reads back as the same float, so 0.1f
+            // is 0.1 and not the 0.10000000149011612 of the value widened to a double.
+            return formatFloat(f, Float.toString(f));
+        }
+        if (value instanceof Double d) {
+            return formatFloat(d, Double.toString(d));
         }
         if (value instanceof byte[] bytes) {
             return "X'" + Buffer.bytesToHexString(bytes) + "'";
@@ -106,33 +235,84 @@ public final class AelPlaceholderBinder {
                 "Cannot format value of type " + value.getClass().getSimpleName() + " as AEL literal");
     }
 
+    /**
+     * Quote a string as an AEL string literal. The value is single quoted, or double quoted when it
+     * contains a single quote and no double quote. A backslash and the quote character are escaped,
+     * so the server reads back exactly the value: {@code c:\temp} keeps its backslash instead of
+     * becoming a tab, and a trailing backslash cannot escape the closing quote. Control characters
+     * are escaped as {@code \n}, {@code \t}, {@code \r}, {@code \0} or {@code \xHH}.
+     */
     private static String formatString(String value) {
-        if (!value.contains("'")) {
-            return "'" + value + "'";
+        char quote = (value.indexOf('\'') >= 0 && value.indexOf('"') < 0) ? '"' : '\'';
+        StringBuilder sb = new StringBuilder(value.length() + 2);
+        sb.append(quote);
+
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+
+            switch (c) {
+            case '\\':
+                sb.append("\\\\");
+                break;
+
+            case '\n':
+                sb.append("\\n");
+                break;
+
+            case '\t':
+                sb.append("\\t");
+                break;
+
+            case '\r':
+                sb.append("\\r");
+                break;
+
+            case '\0':
+                // \x00 when a digit follows, so the digit is not read as part of the escape.
+                boolean digitNext = i + 1 < value.length() && isDigit(value.charAt(i + 1));
+                sb.append(digitNext ? "\\x00" : "\\0");
+                break;
+
+            default:
+                if (c == quote) {
+                    sb.append('\\').append(c);
+                }
+                else if (c < 0x20 || c == 0x7F) {
+                    sb.append("\\x").append(HEX[c >> 4]).append(HEX[c & 0xF]);
+                }
+                else {
+                    sb.append(c);
+                }
+                break;
+            }
         }
-        if (!value.contains("\"")) {
-            return "\"" + value + "\"";
-        }
-        throw new IllegalArgumentException("String cannot be quoted for AEL: contains both ' and \"");
+        sb.append(quote);
+        return sb.toString();
     }
 
-    private static String formatFloat(double value) {
+    /**
+     * Format a float or double as a plain decimal, which never has an exponent. {@code text} is the
+     * shortest decimal that reads back as the same value: Float.toString or Double.toString.
+     *
+     * @throws IllegalArgumentException if the value is not finite, or its plain decimal is longer
+     *     than the server accepts for a number ({@link #MAX_NUMBER_LENGTH} characters), as for very
+     *     large or very small magnitudes such as 1e100 or 1e-100
+     */
+    private static String formatFloat(double value, String text) {
         if (Double.isNaN(value) || Double.isInfinite(value)) {
             throw new IllegalArgumentException("Cannot format non-finite float value: " + value);
         }
 
-        String plain = BigDecimal.valueOf(value).toPlainString();
-        if (plain.indexOf('e') >= 0 || plain.indexOf('E') >= 0) {
-            throw new IllegalArgumentException("Float literal must not use exponent notation: " + plain);
-        }
+        String plain = new BigDecimal(text).stripTrailingZeros().toPlainString();
 
-        if (!plain.contains(".")) {
+        if (plain.indexOf('.') < 0) {
             plain = plain + ".0";
         }
-        else if (plain.endsWith(".")) {
-            plain = plain + "0";
-        }
 
+        if (plain.length() > MAX_NUMBER_LENGTH) {
+            throw new IllegalArgumentException("Float value " + text + " is longer than " + MAX_NUMBER_LENGTH +
+                " characters as an AEL literal: " + plain);
+        }
         return plain;
     }
 
@@ -177,7 +357,8 @@ public final class AelPlaceholderBinder {
     }
 
     private static String formatMapKey(Object key) {
-        if (key instanceof String || key instanceof Integer || key instanceof Long || key instanceof byte[]) {
+        if (key instanceof String || key instanceof Integer || key instanceof Long || key instanceof Short ||
+            key instanceof Byte || key instanceof byte[]) {
             return formatLiteral(key);
         }
         throw new UnsupportedOperationException(
