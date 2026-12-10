@@ -521,7 +521,7 @@ session.query(users)
 ### Prepared AEL (parameterised)
 
 ```java
-PreparedAel prepared = new PreparedAel("$.age > $1 and $.city == $2");
+PreparedAel prepared = PreparedAel.prepare("$.age > ?0 and $.city == ?1");
 session.query(users)
     .where(prepared, 30, "London")
     .execute();

@@ -79,8 +79,6 @@ Simple identifiers matching `^[A-Za-z]\w*$` do not require quoting in value posi
 'hello world'
 ```
 
-> **Java SDK (this release):** The following is **not implemented** in the fluent client yet. It is **planned for GA**; the text below describes the intended behavior.
-
 Escape sequences inside quoted strings:
 
 | Escape | Meaning |
@@ -88,10 +86,15 @@ Escape sequences inside quoted strings:
 | `\\` | Literal backslash |
 | `\n` | Newline |
 | `\t` | Tab |
+| `\r` | Carriage return |
+| `\0` | NUL character |
+| `\xHH` | Character with hex code `HH` (two hex digits) |
 | `\"` | Double quote (only needed inside double-quoted strings) |
 | `\'` | Single quote (only needed inside single-quoted strings) |
 
 A double quote inside single quotes needs no escaping and vice versa: `'"'` equals `"\""`.
+
+String values bound to placeholders are escaped for you (see [§15](#15-prepared-statements-placeholders)).
 
 ### 2.4 Booleans
 
@@ -955,6 +958,24 @@ PreparedAel prepared = PreparedAel.prepare("$.age > ?0 and $.name == ?1");
 // Bind values at execution time:
 session.query(set).where(prepared, 21, "Tim").execute();
 ```
+
+> **Java SDK (this release):** The client substitutes the bound values into the AEL text before sending it to the server. This is replaced by server-side parameters when the server supports them.
+
+**Where placeholders are recognized:** `?N` is a placeholder only in the expression itself. Inside a quoted string (`'what?0'`), a regex literal (`/012?3/`, `/ab?1/i`) or a block comment, `?` followed by digits is copied unchanged, so a regex quantifier such as `?` keeps its meaning. A bound value is not scanned again: binding the string `"a?5"` gives `'a?5'`.
+
+Every placeholder in the expression must have a non-null value; a missing one fails with `Missing value for placeholder ?N`. Extra values are ignored.
+
+**How bound values are written:**
+
+| Java type | AEL literal | Example |
+|-----------|-------------|---------|
+| `String` | Single quoted, or double quoted when it contains `'` and no `"`. `\` and the quote character are escaped; control characters become `\n`, `\t`, `\r`, `\0` or `\xHH`. | `c:\temp` → `'c:\\temp'`, `it's` → `"it's"` |
+| `Boolean` | `true` / `false` | `true` |
+| `Integer`, `Long`, `Short`, `Byte` | Decimal integer | `42` |
+| `Double`, `Float` | Plain decimal with a fraction, no exponent; a `Float` keeps its own shortest form (`0.1f` → `0.1`). NaN, infinity, and a `Double` whose plain decimal is longer than 64 characters (such as `1e100` or `1e-100`) are rejected. | `1e-7` → `0.0000001`, `100.0` |
+| `byte[]` | BLOB literal | `X'010203'` |
+| `List` | List of the formatted elements | `[1, 'a']` |
+| `Map` | Map sorted by key; keys may be `String`, `Integer`, `Long`, `Short`, `Byte` or `byte[]` | `{'a': 1, 'b': 2}` |
 
 ---
 
