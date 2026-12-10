@@ -26,10 +26,15 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.nio.channels.SocketChannel;
+import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,12 +62,26 @@ import com.aerospike.client.sdk.util.Util;
  */
 public final class Connection implements Closeable {
     private static final Logger log = LoggerFactory.getLogger(Loggers.CONNECTION);
+    private static final Set<String> legacyWarned = ConcurrentHashMap.newKeySet();
+    private static final Pattern DOTTED_QUAD = Pattern.compile("[0-9]+(\\.[0-9]+){3}");
+
+    // GeneralName tags returned by X509Certificate.getSubjectAlternativeNames() (RFC 5280).
+    private static final int SAN_DNS_NAME = 2;
+    private static final int SAN_IP_ADDRESS = 7;
+
+    private static final int IPV4_LENGTH = 4;
+    private static final int IPV6_LENGTH = 16;
+    private static final int IPV4_MAX_OCTET = 255;
+    private static final int IPV4_MAX_DIGITS = 3;
+    private static final int IPV6_MAX_DIGITS = 4;
 
     private final Socket socket;
     private final InputStream in;
     private final OutputStream out;
     private final Pool pool;
     private volatile long lastUsed;
+    private long deadline;
+    private boolean pooled;
     private boolean received;
 
     /**
@@ -186,24 +205,10 @@ public final class Connection implements Closeable {
                 }
                 */
 
-                if (tls.getProtocols() != null) {
-                    sslSocket.setEnabledProtocols(tls.getProtocols());
-                }
-
-                if (tls.getCiphers() != null) {
-                    sslSocket.setEnabledCipherSuites(tls.getCiphers());
-                }
-
-                sslSocket.setUseClientMode(true);
+                configureTls(tls, sslSocket);
                 sslSocket.connect(address, timeoutMillis);
-
                 inHandshake = true;
-                sslSocket.startHandshake();
-
-                X509Certificate cert = (X509Certificate)sslSocket.getSession()
-                    .getPeerCertificates()[0];
-
-                validateServerCertificate(tls, tlsName, cert);
+                startTls(tls, tlsName, sslSocket);
                 inHandshake = false;
 
                 in = socket.getInputStream();
@@ -230,6 +235,112 @@ public final class Connection implements Closeable {
         }
     }
 
+    /**
+     * Wrap a socket channel whose connect has completed. The channel must be in blocking mode.
+     * The channel is closed on failure.
+     */
+    public Connection(
+        SocketChannel channel, int timeoutMillis, Cluster cluster
+    ) throws AerospikeException.Connection {
+        this.pool = null;
+
+        try {
+            socket = channel.socket();
+
+            try {
+                socket.setTcpNoDelay(true);
+
+                if (timeoutMillis > 0) {
+                    socket.setSoTimeout(timeoutMillis);
+                }
+                in = socket.getInputStream();
+                out = socket.getOutputStream();
+                lastUsed = System.nanoTime();
+            }
+            catch (Throwable e) {
+                socket.close();
+                throw e;
+            }
+        }
+        catch (AerospikeException ae) {
+            incrementError(cluster, null, false);
+            throw ae;
+        }
+        catch (Throwable e) {
+            incrementError(cluster, null, false);
+            throw new AerospikeException.Connection(e);
+        }
+    }
+
+    /**
+     * Start TLS on a socket channel whose connect has completed. The channel must be in blocking
+     * mode. The channel is closed on failure.
+     */
+    public Connection(
+        TlsBuilder tls, String tlsName, SocketChannel channel, int timeoutMillis,
+        Cluster cluster
+    ) throws AerospikeException.Connection {
+        this.pool = null;
+
+        boolean inHandshake = false;
+
+        try {
+            Socket plain = channel.socket();
+
+            try {
+                plain.setTcpNoDelay(true);
+
+                if (timeoutMillis > 0) {
+                    plain.setSoTimeout(timeoutMillis);
+                }
+
+                SSLContext context = tls.getCustomSslContext();
+                SSLSocketFactory sslsocketfactory = (context != null) ?
+                    context.getSocketFactory() : (SSLSocketFactory)SSLSocketFactory.getDefault();
+                SSLSocket sslSocket = (SSLSocket)sslsocketfactory.createSocket(plain, null, plain.getPort(), true);
+                socket = sslSocket;
+                configureTls(tls, sslSocket);
+                inHandshake = true;
+                startTls(tls, tlsName, sslSocket);
+                inHandshake = false;
+
+                in = socket.getInputStream();
+                out = socket.getOutputStream();
+                lastUsed = System.nanoTime();
+            }
+            catch (Throwable e) {
+                plain.close();
+                throw e;
+            }
+        }
+        catch (AerospikeException ae) {
+            incrementError(cluster, null, inHandshake);
+            throw ae;
+        }
+        catch (Throwable e) {
+            incrementError(cluster, null, inHandshake);
+            throw new AerospikeException.Connection(e);
+        }
+    }
+
+    private static void configureTls(TlsBuilder tls, SSLSocket sslSocket) {
+        if (tls.getProtocols() != null) {
+            sslSocket.setEnabledProtocols(tls.getProtocols());
+        }
+
+        if (tls.getCiphers() != null) {
+            sslSocket.setEnabledCipherSuites(tls.getCiphers());
+        }
+
+        sslSocket.setUseClientMode(true);
+    }
+
+    private static void startTls(TlsBuilder tls, String tlsName, SSLSocket sslSocket) throws Exception {
+        sslSocket.startHandshake();
+        X509Certificate cert = (X509Certificate)sslSocket.getSession().getPeerCertificates()[0];
+        validateServerCertificate(tls, tlsName, cert);
+    }
+
     private static void incrementError(Cluster cluster, Node node, boolean inHandshake) {
         if (node != null) {
             node.addConnOpenFailure();
@@ -247,6 +358,28 @@ public final class Connection implements Closeable {
         }
     }
 
+    /**
+     * Validate server certificate against the node's tlsName (the reference identifier).
+     * <p>
+     * If tlsName is an IPv4 or IPv6 literal, it is an IP-ID and matches only an iPAddress
+     * subject alternative name holding the same address (compared as address bytes).
+     * Otherwise it is a DNS-ID and matches only a dNSName subject alternative name, compared
+     * ASCII case-insensitive. The only wildcard is a left-most label of exactly "*", which
+     * matches one non-empty label: "*.example.com" matches "a.example.com", but not
+     * "example.com" or "a.b.example.com". The subject CN is not an identifier (RFC 9525).
+     * <p>
+     * Deprecated legacy fallback: if those rules find no match, the certificate is still
+     * accepted when tlsName exactly equals (case-sensitive) a subject CN or a dNSName, and a
+     * warning is logged once per tlsName. This fallback is not RFC 9525 conformant and will be
+     * removed in the next major release, when such certificates will be rejected.
+     * <p>
+     * Certificates whose serial number is in
+     * {@link com.aerospike.client.sdk.TlsBuilder#revokeCertificates(BigInteger...)} are rejected.
+     *
+     * @throws AerospikeException   if the certificate is rejected. This is deliberately not
+     *                              {@link com.aerosike.client.sdk.AerospikeException.Connection},
+     *                              so it is not retried.
+     */
     public static void validateServerCertificate(
         TlsBuilder tls, String tlsName, X509Certificate cert
     ) throws Exception {
@@ -267,6 +400,51 @@ public final class Connection implements Closeable {
             }
         }
 
+        // Search for subject alternative names.
+        Collection<List<?>> allNames;
+
+        try {
+            allNames = cert.getSubjectAlternativeNames();
+        }
+        catch (CertificateParsingException cpe) {
+            allNames = null;
+        }
+
+        if (allNames != null) {
+            byte[] ip = parseIpLiteral(tlsName);
+            boolean ipId = ip != null || isIpId(tlsName);
+
+            for (List<?> list : allNames) {
+                int type = (Integer)list.get(0);
+
+                if (ipId) {
+                    if (ip != null && type == SAN_IP_ADDRESS && Arrays.equals(ip, parseIpLiteral((String)list.get(1)))) {
+                        return;
+                    }
+                }
+                else if (type == SAN_DNS_NAME && matchDnsName((String)list.get(1), tlsName)) {
+                    return;
+                }
+            }
+        }
+
+        // Deprecated legacy fallback. Remove in the next major release.
+        if (matchLegacyName(tlsName, cert, allNames)) {
+            if (log.isWarnEnabled() && legacyWarned.add(tlsName)) {
+                log.atWarn()
+                    .log("TLS name '" + tlsName + "' matched the server certificate only by the legacy rule " +
+                    "(subject CN or IP address as dNSName). This is not RFC 9525 conformant and will be " +
+                    "rejected in the next major release.");
+            }
+            return;
+        }
+
+        throw new AerospikeException("Invalid TLS name: " + tlsName);
+    }
+
+    private static boolean matchLegacyName(
+        String tlsName, X509Certificate cert, Collection<List<?>> allNames
+    ) throws Exception {
         // Search for subject certificate name.
         String subject = cert.getSubjectX500Principal().getName(X500Principal.RFC2253);
         LdapName ldapName = new LdapName(subject);
@@ -284,31 +462,198 @@ public final class Connection implements Closeable {
                 */
 
                 if (certName.equals(tlsName)) {
-                    return;
+                    return true;
                 }
             }
         }
 
-        // Search for subject alternative names.
-        Collection<List<?>> allNames = cert.getSubjectAlternativeNames();
-
+        // Search for exact dNSName.
         if (allNames != null) {
             for (List<?> list : allNames) {
                 int type = (Integer)list.get(0);
 
-                /*
-                if (log.isDebugEnabled()) {
-                    log.debug("SAN " + type + ": " + list.get(1));
-                }
-                */
-
-                if (type == 2 && list.get(1).equals(tlsName)) {
-                    return;
+                if (type == SAN_DNS_NAME && list.get(1).equals(tlsName)) {
+                    return true;
                 }
             }
         }
+        return false;
+    }
 
-        throw new AerospikeException("Invalid TLS name: " + tlsName);
+    private static boolean matchDnsName(String pattern, String name) {
+        if (pattern.startsWith("*.")) {
+            if (pattern.indexOf('*', 1) >= 0) {
+                return false;
+            }
+
+            int dot = name.indexOf('.');
+            return dot > 0 && equalsIgnoreCaseAscii(pattern.substring(1), name.substring(dot));
+        }
+        return pattern.indexOf('*') < 0 && equalsIgnoreCaseAscii(pattern, name);
+    }
+
+    private static boolean equalsIgnoreCaseAscii(String a, String b) {
+        if (a.length() != b.length()) {
+            return false;
+        }
+
+        for (int i = 0; i < a.length(); i++) {
+            char x = a.charAt(i);
+            char y = b.charAt(i);
+
+            if (x != y && toLowerAscii(x) != toLowerAscii(y)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static char toLowerAscii(char c) {
+        return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+    }
+
+    /**
+     * Parse IPv4 or IPv6 literal without name resolution. Return null if not a literal.
+     */
+    private static byte[] parseIpLiteral(String s) {
+        if (s.length() > 2 && s.charAt(0) == '[' && s.charAt(s.length() - 1) == ']') {
+            return parseIPv6(s.substring(1, s.length() - 1));
+        }
+        return (s.indexOf(':') >= 0) ? parseIPv6(s) : parseIPv4(s);
+    }
+
+    /**
+     * Names that are IP literals in form but have no unambiguous address (scoped IPv6,
+     * IPv4 with leading zeros) are IP-IDs that match no certificate identifier.
+     */
+    private static boolean isIpId(String s) {
+        return s.indexOf(':') >= 0 || DOTTED_QUAD.matcher(s).matches();
+    }
+
+    private static byte[] parseIPv4(String s) {
+        String[] parts = s.split("\\.", -1);
+
+        if (parts.length != IPV4_LENGTH) {
+            return null;
+        }
+
+        byte[] addr = new byte[IPV4_LENGTH];
+
+        for (int i = 0; i < IPV4_LENGTH; i++) {
+            if (parts[i].length() > 1 && parts[i].charAt(0) == '0') {
+                return null;
+            }
+
+            int v = parseDigits(parts[i], IPV4_MAX_DIGITS, 10);
+
+            if (v < 0 || v > IPV4_MAX_OCTET) {
+                return null;
+            }
+            addr[i] = (byte)v;
+        }
+        return addr;
+    }
+
+    private static byte[] parseIPv6(String s) {
+        int dc = s.indexOf("::");
+        byte[] head;
+        byte[] tail;
+
+        if (dc >= 0) {
+            if (s.indexOf("::", dc + 1) >= 0) {
+                return null;
+            }
+
+            String h = s.substring(0, dc);
+
+            if (h.indexOf('.') >= 0) {
+                return null;
+            }
+            head = parseIPv6Groups(h);
+            tail = parseIPv6Groups(s.substring(dc + 2));
+        }
+        else {
+            head = parseIPv6Groups(s);
+            tail = new byte[0];
+        }
+
+        if (head == null || tail == null) {
+            return null;
+        }
+
+        int len = head.length + tail.length;
+
+        // "::" must stand for at least one 16-bit group.
+        if ((dc >= 0) ? len > IPV6_LENGTH - 2 : len != IPV6_LENGTH) {
+            return null;
+        }
+
+        byte[] addr = new byte[IPV6_LENGTH];
+        System.arraycopy(head, 0, addr, 0, head.length);
+        System.arraycopy(tail, 0, addr, IPV6_LENGTH - tail.length, tail.length);
+        return addr;
+    }
+
+    private static byte[] parseIPv6Groups(String s) {
+        if (s.isEmpty()) {
+            return new byte[0];
+        }
+
+        String[] groups = s.split(":", -1);
+        byte[] out = new byte[groups.length * 2 + 2];
+        int n = 0;
+
+        for (int i = 0; i < groups.length; i++) {
+            String g = groups[i];
+
+            if (i == groups.length - 1 && g.indexOf('.') >= 0) {
+                byte[] v4 = parseIPv4(g);
+
+                if (v4 == null) {
+                    return null;
+                }
+                System.arraycopy(v4, 0, out, n, IPV4_LENGTH);
+                n += IPV4_LENGTH;
+                break;
+            }
+
+            int v = parseDigits(g, IPV6_MAX_DIGITS, 16);
+
+            if (v < 0) {
+                return null;
+            }
+            out[n++] = (byte)(v >> 8);
+            out[n++] = (byte)v;
+        }
+        return Arrays.copyOf(out, n);
+    }
+
+    private static int parseDigits(String s, int maxLength, int radix) {
+        if (s.isEmpty() || s.length() > maxLength) {
+            return -1;
+        }
+
+        int v = 0;
+
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            int d;
+
+            if (c >= '0' && c <= '9') {
+                d = c - '0';
+            }
+            else if (radix == 16 && c >= 'a' && c <= 'f') {
+                d = c - 'a' + 10;
+            }
+            else if (radix == 16 && c >= 'A' && c <= 'F') {
+                d = c - 'A' + 10;
+            }
+            else {
+                return -1;
+            }
+            v = v * radix + d;
+        }
+        return v;
     }
 
     public void write(byte[] buffer, int length) throws IOException {
@@ -334,6 +679,10 @@ public final class Connection implements Closeable {
         int pos = 0;
 
         while (pos < length) {
+            if (deadline != 0) {
+                applyDeadline();
+            }
+
             int count = in.read(buffer, pos, length - pos);
 
             if (count < 0) {
@@ -350,6 +699,10 @@ public final class Connection implements Closeable {
         int count = 0;
 
         while (offset < length) {
+            if (deadline != 0) {
+                applyDeadline();
+            }
+
             try {
                 count = in.read(buffer, offset, length - offset);
             }
@@ -428,6 +781,22 @@ public final class Connection implements Closeable {
         return pool;
     }
 
+    public boolean isPooled() {
+        return pooled;
+    }
+
+    public void setPooled(boolean pooled) {
+        this.pooled = pooled;
+    }
+
+    public boolean isReceived() {
+        return received;
+    }
+
+    public void setReceived(boolean received) {
+        this.received = received;
+    }
+
     /**
      * Is socket closed from client perspective only.
      */
@@ -437,6 +806,28 @@ public final class Connection implements Closeable {
 
     public void setTimeout(int timeout) throws SocketException {
         socket.setSoTimeout(timeout);
+    }
+
+    /**
+     * Fail reads that would end after the given System.nanoTime() deadline. Zero removes the deadline.
+     */
+    public void setDeadline(long deadline) {
+        this.deadline = deadline;
+    }
+
+    private void applyDeadline() throws IOException {
+        long remaining = deadline - System.nanoTime();
+
+        if (remaining <= 0) {
+            throw new SocketTimeoutException("Read deadline passed");
+        }
+
+        int timeout = (int)TimeUnit.NANOSECONDS.toMillis(remaining + 999999);
+        int current = socket.getSoTimeout();
+
+        if (current == 0 || current > timeout) {
+            socket.setSoTimeout(timeout);
+        }
     }
 
     public InputStream getInputStream() {

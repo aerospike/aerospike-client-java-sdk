@@ -30,6 +30,9 @@ import org.slf4j.LoggerFactory;
 
 import com.aerospike.client.sdk.command.AdminCommand;
 import com.aerospike.client.sdk.command.Buffer;
+import com.aerospike.client.sdk.discovery.AddressTranslator;
+import com.aerospike.client.sdk.discovery.SeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.TranslationMissMode;
 import com.aerospike.client.sdk.policy.AuthMode;
 import com.aerospike.client.sdk.policy.Behavior;
 
@@ -69,9 +72,13 @@ public class ClusterDefinition {
     byte[] passwordHash;
     int[] rackIds;
     Map<String,String> ipMap;
+    SeedCandidateProvider seedCandidateProvider;
+    AddressTranslator addressTranslator;
+    TranslationMissMode translationOnMiss;
     TlsBuilder tlsBuilder;
     AuthMode authMode = AuthMode.NONE;
     long maxSocketIdleNanosTrim = TimeUnit.SECONDS.toNanos(55);
+    long maxSocketIdleNanosTran;
     int minConnsPerNode;
     int maxConnsPerNode = 100;
     int connPoolsPerNode = 1;
@@ -85,6 +92,11 @@ public class ClusterDefinition {
     boolean isDynamicConfigEnabled;
     boolean forceSingleNode;
 
+    /**
+     * This field represents the initial seeds defined by the user.
+     * The new seed discovery process can change the active seeds
+     * which exist in {@link Cluster#seeds}.
+     */
     private final Host[] hosts;
 
     /**
@@ -138,9 +150,13 @@ public class ClusterDefinition {
         this.passwordHash = other.passwordHash;
         this.rackIds = other.rackIds;
         this.ipMap = other.ipMap;
+        this.seedCandidateProvider = other.seedCandidateProvider;
+        this.addressTranslator = other.addressTranslator;
+        this.translationOnMiss = other.translationOnMiss;
         this.tlsBuilder = other.tlsBuilder;
         this.authMode = other.authMode;
         this.maxSocketIdleNanosTrim = other.maxSocketIdleNanosTrim;
+        this.maxSocketIdleNanosTran = other.maxSocketIdleNanosTran;
         this.minConnsPerNode = other.minConnsPerNode;
         this.maxConnsPerNode = other.maxConnsPerNode;
         this.connPoolsPerNode = other.connPoolsPerNode;
@@ -333,6 +349,10 @@ public class ClusterDefinition {
      * cluster discovery, which can be useful in certain network configurations
      * or when using service mesh solutions.</p>
      *
+     * <p>YAML key: {@code system: <DEFAULT or cluster name>: translation: use_services_alternate}.
+     * When set, it overrides this method, so YAML can turn the alternate services on or off. It
+     * applies when the cluster is created.</p>
+     *
      * @return this ClusterDefinition for method chaining
      */
     public ClusterDefinition usingServicesAlternate() {
@@ -495,9 +515,39 @@ public class ClusterDefinition {
      * value is the real IP address used to connect to the server.
      * <p>
      * Default: null (no IP address translation)
+     * <p>
+     * YAML key: {@code system: <DEFAULT or cluster name>: translation: static_map}. When set
+     * without a translation provider, it replaces this map.
      */
     public ClusterDefinition ipMap(Map<String,String> ipMap) {
         this.ipMap = ipMap;
+        return this;
+    }
+
+    /**
+     * Set translator applied to every server advertised address before the client connects to it.
+     * When set, {@link #ipMap} is ignored. Built-in translators:
+     * <ul>
+     * <li>{@code static-map}: {@link com.aerospike.client.sdk.discovery.StaticMapAddressTranslator},
+     * advertised host to host, port kept.</li>
+     * <li>{@code port-map}: {@link com.aerospike.client.sdk.discovery.PortMapAddressTranslator},
+     * advertised {@code host:port} or node name to {@code host:port}.</li>
+     * <li>{@code pass-through}: {@link com.aerospike.client.sdk.discovery.PassThroughAddressTranslator},
+     * every advertised address unchanged, for servers that advertise a client-reachable address and
+     * port per node.</li>
+     * </ul>
+     * <p>
+     * Default: null (use {@link com.aerospike.client.sdk.discovery.StaticMapAddressTranslator} with
+     * {@link #ipMap})
+     * <p>
+     * YAML keys, under {@code system: <DEFAULT or cluster name>: translation:}: {@code provider}
+     * ({@code static-map}, {@code port-map} or {@code pass-through}) with {@code static_map} or
+     * {@code port_map}. A translator selected in the system settings replaces the one set here, and
+     * applies when the cluster is created. A {@code port_map} without a provider selects
+     * {@code port-map}.
+     */
+    public ClusterDefinition addressTranslator(AddressTranslator addressTranslator) {
+        this.addressTranslator = addressTranslator;
         return this;
     }
 
@@ -590,34 +640,6 @@ public class ClusterDefinition {
             .registerCluster(cluster, clusterName, effectiveSettings);
 
         return cluster;
-    }
-
-    /**
-     * Gets the effective hosts array, potentially creating new Host instances with TLS names
-     * if TLS is configured and the existing hosts don't have TLS names set.
-     */
-    public Host[] getEffectiveHosts() {
-        // If no TLS configuration or no TLS name specified, return original hosts
-        if (tlsBuilder == null || !tlsBuilder.isTlsEnabled() || tlsBuilder.getTlsName() == null) {
-            return hosts;
-        }
-
-        String tlsName = tlsBuilder.getTlsName();
-        Host[] newHosts = new Host[hosts.length];
-
-        for (int i = 0; i < hosts.length; i++) {
-            Host originalHost = hosts[i];
-
-            // Only create new Host with TLS name if the existing host doesn't have one
-            if (originalHost.tlsName == null) {
-                newHosts[i] = new Host(originalHost.name, tlsName, originalHost.port);
-            } else {
-                // Keep the existing host as-is if it already has a TLS name
-                newHosts[i] = originalHost;
-            }
-        }
-
-        return newHosts;
     }
 
     boolean isRackAware() {
@@ -719,12 +741,40 @@ public class ClusterDefinition {
     }
 
     /**
+     * Return seed candidate provider.
+     */
+    public SeedCandidateProvider getSeedCandidateProvider() {
+        return seedCandidateProvider;
+    }
+
+    /**
+     * Return user defined address translator.
+     */
+    public AddressTranslator getAddressTranslator() {
+        return addressTranslator;
+    }
+
+    /**
+     * Return translationOnMiss enum.
+     */
+    public TranslationMissMode getTranslationOnMiss() {
+        return translationOnMiss;
+    }
+
+    /**
      * Gets the TLS builder configuration.
      *
      * @return the TLS builder, or null if TLS is not configured
      */
     public TlsBuilder getTlsBuilder() {
         return tlsBuilder;
+    }
+
+    /**
+     * Return if TLS is enabled.
+     */
+    public boolean isTlsEnabled() {
+        return ! (tlsBuilder == null || !tlsBuilder.isTlsEnabled() || tlsBuilder.getTlsName() == null);
     }
 
     /**
@@ -752,6 +802,26 @@ public class ClusterDefinition {
      */
     public long getMaxSocketIdleNanosTrim() {
         return maxSocketIdleNanosTrim;
+    }
+
+    /**
+     * Gets the maximum time a pooled connection may have been idle when a command takes it from
+     * the pool. Zero means no check.
+     *
+     * @return the maximum socket idle time at checkout as a Duration
+     */
+    public Duration getMaximumSocketIdleTimeOnCheckout() {
+        return Duration.ofNanos(maxSocketIdleNanosTran);
+    }
+
+    /**
+     * Gets the maximum time in nanoseconds a pooled connection may have been idle when a command
+     * takes it from the pool. Zero means no check.
+     *
+     * @return the maximum socket idle time at checkout in nanoseconds
+     */
+    public long getMaxSocketIdleNanosTran() {
+        return maxSocketIdleNanosTran;
     }
 
     /**

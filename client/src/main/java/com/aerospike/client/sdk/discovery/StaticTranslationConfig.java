@@ -14,15 +14,16 @@
  * License for the specific language governing permissions and limitations under
  * the License.
  */
-package com.aerospike.client.sdk;
+package com.aerospike.client.sdk.discovery;
 
-import org.junit.platform.suite.api.SelectClasses;
-import org.junit.platform.suite.api.Suite;
+import java.util.List;
 
-@Suite
-@SelectClasses({
-    SuiteCore.class,
-    SuiteCluster.class
-})
-public class SuiteAll {
+/**
+ * Network translation constants.
+ */
+public final class StaticTranslationConfig {
+    public static final String STATIC_MAP = "static-map";
+    public static final String PORT_MAP = "port-map";
+    public static final String PASS_THROUGH = "pass-through";
+    public static final List<String> PROVIDERS = List.of(STATIC_MAP, PORT_MAP, PASS_THROUGH);
 }

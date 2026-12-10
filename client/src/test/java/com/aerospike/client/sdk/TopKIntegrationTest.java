@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Assumptions;
 import com.aerospike.client.sdk.query.Order;
 import com.aerospike.client.sdk.query.BinDataType;
 
-class TopKIntegrationTest extends ClusterTest {
+public class TopKIntegrationTest extends ClusterTest {
     @BeforeAll
     static void requireTopKServer() {
         Assumptions.assumeTrue(cluster.supportsTopK(), "Top-K requires server version 8.2.1+ on every node");

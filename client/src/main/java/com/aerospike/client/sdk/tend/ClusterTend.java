@@ -18,8 +18,14 @@ package com.aerospike.client.sdk.tend;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -32,6 +38,13 @@ import com.aerospike.client.sdk.ClusterDefinition;
 import com.aerospike.client.sdk.Host;
 import com.aerospike.client.sdk.Loggers;
 import com.aerospike.client.sdk.Node;
+import com.aerospike.client.sdk.discovery.AddressTranslator;
+import com.aerospike.client.sdk.discovery.Endpoint;
+import com.aerospike.client.sdk.discovery.PassThroughAddressTranslator;
+import com.aerospike.client.sdk.discovery.PortMapAddressTranslator;
+import com.aerospike.client.sdk.discovery.StaticMapAddressTranslator;
+import com.aerospike.client.sdk.discovery.StaticTranslationConfig;
+import com.aerospike.client.sdk.discovery.TranslationMissMode;
 import com.aerospike.client.sdk.util.Util;
 
 /**
@@ -43,22 +56,42 @@ public class ClusterTend implements Runnable {
     private final Cluster cluster;
     private final ClusterDefinition def;
     private volatile Thread tendThread;
-    final HashMap<String,Node> nodesMap;
+    private final HashMap<String,Node> nodesMap;
     private final ConcurrentLinkedDeque<ConnectionRecover> recoverQueue;
+    private final AddressTranslator addressTranslator;
+    private final Map<String,String> translationMisses;
     private final LongAdder recoverCount;
+    private final AtomicBoolean translatorClosed = new AtomicBoolean();
+    private final Object tendSleep = new Object();
     private volatile Host[] seeds;
     private int tendCount;
     private volatile int invalidNodeCount;
-    private volatile boolean valid;
+    private int viewChange;
+    private final boolean notifyViewChange;
+    private boolean tendWake;
+    private volatile boolean tendValid;
 
-    public ClusterTend(Cluster cluster) {
+    public ClusterTend(Cluster cluster, Host[] seeds) {
         this.cluster = cluster;
         this.def = cluster.getClusterDefinition();
-        this.seeds = this.def.getEffectiveHosts();
+        this.seeds = seeds;
         this.nodesMap = new HashMap<String,Node>();
-
         this.recoverCount = new LongAdder();
         this.recoverQueue = new ConcurrentLinkedDeque<ConnectionRecover>();
+        this.translationMisses = (def.getAddressTranslator() != null)? new ConcurrentHashMap<>() : null;
+        this.addressTranslator = (def.getAddressTranslator() != null)?
+            def.getAddressTranslator() : new StaticMapAddressTranslator(def.getIpMap());
+        this.notifyViewChange = overridesViewChange(addressTranslator);
+    }
+
+    private static boolean overridesViewChange(AddressTranslator translator) {
+        try {
+            return translator.getClass().getMethod("onClusterViewChanged", int.class)
+                .getDeclaringClass() != AddressTranslator.class;
+        }
+        catch (NoSuchMethodException e) {
+            return false;
+        }
     }
 
     public void runThread() {
@@ -88,7 +121,7 @@ public class ClusterTend implements Runnable {
         }
 
         // Run cluster tend thread.
-        valid = true;
+        tendValid = true;
         tendThread = new Thread(this);
         tendThread.setName("tend");
         tendThread.setDaemon(true);
@@ -96,7 +129,7 @@ public class ClusterTend implements Runnable {
     }
 
     public final void run() {
-        while (valid) {
+        while (tendValid) {
             // Tend cluster.
             try {
                 tend(false, false);
@@ -109,13 +142,39 @@ public class ClusterTend implements Runnable {
                 }
             }
             // Sleep between polling intervals.
-            Util.sleep(def.getTendInterval());
+            sleepTendInterval();
+        }
+        cluster.closeSeedRefresher();
+        closeTranslator();
+    }
+
+    /**
+     * Sleep for the tend interval or until interruptTendSleep() is called. The tend thread is not
+     * interrupted for that, because an interrupt closes a connection made on a socket channel.
+     */
+    private void sleepTendInterval() {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(def.getTendInterval());
+
+        synchronized (tendSleep) {
+            try {
+                while (! tendWake && tendValid) {
+                    long remaining = end - System.nanoTime();
+
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(tendSleep, remaining);
+                }
+            }
+            catch (InterruptedException ie) {
+            }
+            tendWake = false;
         }
     }
 
     public void forceSingleNode() {
         // Initialize tendThread, but do not start it.
-        valid = true;
+        tendValid = true;
         tendThread = new Thread(this);
 
         // Validate first seed.
@@ -187,6 +246,7 @@ public class ClusterTend implements Runnable {
         // All node additions/deletions are performed in tend thread.
         // Initialize tend iteration node statistics.
         Node[] nodes = cluster.getNodes();
+        Node[] nodesBefore = nodes;
         Peers peers = new Peers(nodes.length + 16);
 
         // Clear node reference counts.
@@ -196,7 +256,13 @@ public class ClusterTend implements Runnable {
 
         // If active nodes don't exist, seed cluster.
         if (nodes.length == 0) {
-            seedNode(peers, failIfNotConnected);
+            // Must copy array reference for copy on write semantics to work.
+            Host[] seedArray = seeds;
+
+            if (! isInit) {
+                cluster.refreshSeedRefresher();
+            }
+            seedNode(seedArray, peers, failIfNotConnected);
 
             // Reset nodes because seedNode changes them.
             nodes = cluster.getNodes();
@@ -212,6 +278,10 @@ public class ClusterTend implements Runnable {
                 node.refresh(peers);
             }
 
+            for (Node node : nodes) {
+                node.refreshAddress(peers);
+            }
+
             // Refresh peers when necessary.
             if (peers.genChanged) {
                 // Refresh peers for all nodes that responded the first time even if only one node's peers changed.
@@ -223,22 +293,31 @@ public class ClusterTend implements Runnable {
 
                 // Handle nodes changes determined from refreshes.
                 findNodesToRemove(peers);
-
-                // Remove nodes in a batch.
-                if (peers.removeNodes.size() > 0) {
-                    removeNodes(peers.removeNodes);
-                }
             }
 
-            // Add peer nodes to cluster.
-            if (peers.nodes.size() > 0) {
+            // Remove nodes and add peer nodes in a batch.
+            boolean added = peers.nodes.size() > 0;
+
+            // Remove nodes in a batch.
+            if (peers.nodesToRemove.size() > 0) {
+                removeNodes(peers);
+            }
+            else if (added) {
                 addNodes(peers.nodes);
+            }
+
+            if (added) {
                 refreshPeers(peers);
             }
         }
 
-        invalidNodeCount += peers.getInvalidCount();
         nodes = cluster.getNodes();
+
+        if (notifyViewChange && ! isInit && (nodes != nodesBefore || peers.addressChanged)) {
+            clusterViewChanged();
+        }
+
+        invalidNodeCount += peers.getInvalidCount();
 
         // Refresh partition map when necessary.
         for (Node node : nodes) {
@@ -267,12 +346,30 @@ public class ClusterTend implements Runnable {
             }
         }
 
+        if (! isInit) {
+            cluster.tendSeedRefresher(tendCount);
+        }
+
         processRecoverQueue();
     }
 
-    private boolean seedNode(Peers peers, boolean failIfNotConnected) {
-        // Must copy array reference for copy on write semantics to work.
-        Host[] seedArray = seeds;
+    private void clusterViewChanged() {
+        viewChange++;
+
+        try {
+            addressTranslator.onClusterViewChanged(viewChange);
+        }
+        catch (Throwable e) {
+            if (log.isWarnEnabled()) {
+                log.atWarn()
+                    .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                    .log("Address translator " + translatorName() + " onClusterViewChanged failed: " +
+                        Util.getErrorMessage(e));
+            }
+        }
+    }
+
+    private boolean seedNode(Host[] seedArray, Peers peers, boolean failIfNotConnected) {
         Throwable[] exceptions = null;
         NodeValidator nv = new NodeValidator();
 
@@ -290,10 +387,10 @@ public class ClusterTend implements Runnable {
             catch (Throwable e) {
                 peers.fail(seed);
 
-                if (seed.tlsName != null && def.getTlsBuilder() == null) {
+                if (seed.tlsName != null && seed.tlsName.length() > 0 && def.getTlsBuilder() == null) {
                     // Fail immediately for known configuration errors like this.
                     throw new AerospikeException.Connection("Seed host tlsName '" + seed.tlsName +
-                        "' defined but client tlsPolicy not enabled", e);
+                        "' defined but client TLS not enabled", e);
                 }
 
                 // Store exception and try next seed.
@@ -303,7 +400,15 @@ public class ClusterTend implements Runnable {
                     }
                     exceptions[i] = e;
                 }
-                else {
+
+                if (isSeedRejected(e)) {
+                    if (log.isWarnEnabled()) {
+                        log.atWarn()
+                            .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                            .log("Seed " + seed + " failed: " + e.getMessage());
+                    }
+                }
+                else if (! failIfNotConnected) {
                     if (log.isWarnEnabled()) {
                         log.atWarn()
                             .addKeyValue(Cluster.CONTEXT, def.getClusterName())
@@ -323,6 +428,14 @@ public class ClusterTend implements Runnable {
         }
 
         if (failIfNotConnected) {
+            if (exceptions != null) {
+                for (Throwable ex : exceptions) {
+                    if (isSeedRejected(ex)) {
+                        throw (AerospikeException)ex;
+                    }
+                }
+            }
+
             StringBuilder sb = new StringBuilder(500);
             sb.append("Failed to connect to ["+ seedArray.length +"] host(s): ");
             sb.append(System.lineSeparator());
@@ -341,6 +454,14 @@ public class ClusterTend implements Runnable {
             throw new AerospikeException.Connection(sb.toString());
         }
         return false;
+    }
+
+    /**
+     * Return true if the seed answered but cannot be used: its advertised address has no translation
+     * under strict on_miss, or it has no alternate address.
+     */
+    private static boolean isSeedRejected(Throwable e) {
+        return e instanceof AerospikeException.TranslationMiss || e instanceof AerospikeException.AlternateAddressMissing;
     }
 
     private void addSeedAndPeers(Node seed, Peers peers) {
@@ -375,14 +496,23 @@ public class ClusterTend implements Runnable {
                 node.refreshPeers(peers);
             }
 
-            if (peers.nodes.size() > 0) {
-                // Add new peer nodes to cluster.
+            boolean added = peers.nodes.size() > 0;
+
+            if (peers.nodesToRemove.size() > 0) {
+                removeNodes(peers);
+            }
+            else if (added) {
                 addNodes(peers.nodes);
             }
-            else {
+
+            if (! added) {
                 break;
             }
         }
+    }
+
+    public void setSeeds(Host[] seeds) {
+        this.seeds = seeds;
     }
 
     private void addSeeds(Host[] hosts) {
@@ -420,13 +550,12 @@ public class ClusterTend implements Runnable {
 
     private void findNodesToRemove(Peers peers) {
         int refreshCount = peers.refreshCount;
-        HashSet<Node> removeNodes = peers.removeNodes;
         Node[] nodes = cluster.getNodes();
 
         for (Node node : nodes) {
             if (! node.isActive()) {
                 // Inactive nodes must be removed.
-                removeNodes.add(node);
+                peers.removeNode(node);
                 continue;
             }
 
@@ -434,7 +563,7 @@ public class ClusterTend implements Runnable {
                 // All node info requests failed and this node had 5 consecutive failures.
                 // Remove node.  If no nodes are left, seeds will be tried in next cluster
                 // tend iteration.
-                removeNodes.add(node);
+                peers.removeNode(node);
                 continue;
             }
 
@@ -446,12 +575,12 @@ public class ClusterTend implements Runnable {
                     if (! findNodeInPartitionMap(node)) {
                         // Node doesn't have any partitions mapped to it.
                         // There is no point in keeping it in the cluster.
-                        removeNodes.add(node);
+                        peers.removeNode(node);
                     }
                 }
-                else {
-                    // Node not responding. Remove it.
-                    removeNodes.add(node);
+                else if (! node.hasMoveCandidate()) {
+                    // Node not responding and cannot move to another address of its hostname. Remove it.
+                    peers.removeNode(node);
                 }
             }
         }
@@ -529,22 +658,31 @@ public class ClusterTend implements Runnable {
         nodesMap.put(node.getName(), node);
     }
 
-    private void removeNodes(HashSet<Node> nodesToRemove) {
+    /**
+     * Remove nodes and add the peer nodes that replace them in the same copy, so the nodes array never
+     * holds a node and its replacement.
+     */
+    private void removeNodes(Peers peers) {
         // There is no need to delete nodes from partitionWriteMap because the nodes
         // have already been set to inactive. Further connection requests will result
         // in an exception and a different node will be tried.
+        Set<Node> nodesToRemove = peers.nodesToRemove;
 
         // Flush node metrics and remove nodes atomically with respect to the metrics thread.
         cluster.metricsNodeClose(nodesToRemove, () -> {
             // Cleanup node resources.
             for (Node node : nodesToRemove) {
-                // Remove node from map.
-                nodesMap.remove(node.getName());
+                // Remove node from map unless a replacement node already took its name.
+                if (nodesMap.get(node.getName()) == node) {
+                    nodesMap.remove(node.getName());
+                }
                 node.close();
             }
 
             // Remove all nodes at once to avoid copying entire array multiple times.
-            removeNodesCopy(nodesToRemove);
+            removeNodesCopy(nodesToRemove, peers.nodes);
+            peers.removeNodes.clear();
+            nodesToRemove.clear();
 
             // Departed nodes can't be full partition owners.
             for (Partitions partitions : cluster.getPartitionMap().values()) {
@@ -554,15 +692,16 @@ public class ClusterTend implements Runnable {
     }
 
     /**
-     * Remove nodes using copy on write semantics.
+     * Remove nodes and add nodes using copy on write semantics.
      */
-    private void removeNodesCopy(HashSet<Node> nodesToRemove) {
+    private void removeNodesCopy(Set<Node> nodesToRemove, HashMap<String,Node> nodesToAdd) {
         // Create temporary nodes array.
         // Since nodes are only marked for deletion using node references in the nodes array,
         // and the tend thread is the only thread modifying nodes, we are guaranteed that nodes
         // in nodesToRemove exist.  Therefore, we know the final array size.
         Node[] nodes = cluster.getNodes();
-        Node[] nodeArray = new Node[nodes.length - nodesToRemove.size()];
+        int expected = nodes.length - nodesToRemove.size();
+        Node[] nodeArray = new Node[expected + nodesToAdd.size()];
         int count = 0;
 
         // Add nodes that are not in remove list.
@@ -580,12 +719,19 @@ public class ClusterTend implements Runnable {
         }
 
         // Do sanity check to make sure assumptions are correct.
+        if (count < expected && log.isWarnEnabled()) {
+            log.atWarn()
+                .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                .log("Node remove mismatch. Expected " + expected + " Received " + count);
+        }
+
+        // Add new nodes.
+        for (Node node : nodesToAdd.values()) {
+            nodeArray[count++] = node;
+            addNode(node);
+        }
+
         if (count < nodeArray.length) {
-            if (log.isWarnEnabled()) {
-                log.atWarn()
-                    .addKeyValue(Cluster.CONTEXT, def.getClusterName())
-                    .log("Node remove mismatch. Expected " + nodeArray.length + " Received " + count);
-            }
             // Resize array.
             Node[] nodeArray2 = new Node[count];
             System.arraycopy(nodeArray, 0, nodeArray2, 0, count);
@@ -641,13 +787,108 @@ public class ClusterTend implements Runnable {
         }
     }
 
+    /**
+     * Translate a server advertised address. The advertised TLS name is always kept.
+     * Throw {@link AerospikeException.TranslationMiss} on a strict miss and {@link TranslatorFailure}
+     * when the translator throws or returns null.
+     */
+    public final Host translateAddress(String nodeName, String tlsName, String host, int port) {
+        Endpoint.SourceList sourceList = def.isUseServicesAlternate()?
+            Endpoint.SourceList.ALTERNATE : Endpoint.SourceList.STANDARD;
+
+        return translate(addressTranslator, def.getTranslationOnMiss(),
+            new Endpoint(nodeName, tlsName, host, port, sourceList), translationMisses);
+    }
+
+    Host translate(AddressTranslator translator, Endpoint advertised) {
+        return translate(translator, TranslationMissMode.PASS_THROUGH, advertised);
+    }
+
+    Host translate(AddressTranslator translator, TranslationMissMode onMiss, Endpoint advertised) {
+        return translate(translator, onMiss, advertised, null);
+    }
+
+    /**
+     * Translate an advertised address. On a pass-through miss, warn once per node and advertised
+     * address when {@code misses} is not null.
+     */
+    private Host translate(AddressTranslator translator, TranslationMissMode onMiss, Endpoint advertised,
+        Map<String,String> misses) {
+        Optional<Host> result;
+
+        try {
+            result = translator.translate(advertised);
+        }
+        catch (Throwable e) {
+            throw new TranslatorFailure("Address translator " + translatorName(translator) + " failed for " +
+                advertised + ": " + Util.getErrorMessage(e), e);
+        }
+
+        if (result == null) {
+            throw new TranslatorFailure("Address translator " + translatorName(translator) +
+                " returned null for " + advertised, null);
+        }
+
+        if (! result.isPresent() || ! isValidPort(result.get().port)) {
+            if (onMiss == TranslationMissMode.STRICT) {
+                throw new AerospikeException.TranslationMiss(advertised, translatorName(translator));
+            }
+
+            if (misses != null) {
+                String address = advertised.host + ':' + advertised.port;
+
+                if (! address.equals(misses.put(String.valueOf(advertised.nodeName), address)) && log.isWarnEnabled()) {
+                    log.atWarn()
+                        .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                        .log("Address translator " + translatorName(translator) + " has no mapping for node " +
+                        advertised.nodeName + " advertised address " + address + " in the " +
+                        (advertised.sourceList == Endpoint.SourceList.ALTERNATE ? "alternate" : "standard") +
+                        " list. Connecting to the advertised address because translation.on_miss is pass_through");
+                }
+            }
+            return new Host(advertised.host, advertised.tlsName, advertised.port);
+        }
+
+        Host host = result.get();
+
+        if (! Objects.equals(host.tlsName, advertised.tlsName)) {
+            host = new Host(host.name, advertised.tlsName, host.port);
+        }
+        return host;
+    }
+
+    static boolean isValidPort(int port) {
+        return port >= 1 && port <= 65535;
+    }
+
+    public final String translatorName() {
+        return translatorName(addressTranslator);
+    }
+
+    private static String translatorName(AddressTranslator translator) {
+        if (translator instanceof PassThroughAddressTranslator) {
+            return StaticTranslationConfig.PASS_THROUGH;
+        }
+        if (translator instanceof PortMapAddressTranslator) {
+            return StaticTranslationConfig.PORT_MAP;
+        }
+        return (translator instanceof StaticMapAddressTranslator)? StaticTranslationConfig.STATIC_MAP : translator.getClass().getName();
+    }
+
+    public final boolean getNotifyViewChange() {
+        return notifyViewChange;
+    }
+
     public final void interruptTendSleep() {
-        // Interrupt tendThread's sleep(), so node refreshes will be performed sooner.
-        tendThread.interrupt();
+        // Wake tendThread's sleep, so node refreshes will be performed sooner.
+        synchronized (tendSleep) {
+            tendWake = true;
+            tendSleep.notifyAll();
+        }
     }
 
     public final boolean isActive() {
-        return valid;
+        return tendValid;
     }
 
 
@@ -661,7 +902,9 @@ public class ClusterTend implements Runnable {
     /**
      * Return connection recoverQueue size. The queue contains connections that have timed out and
      * need to be drained before returning the connection to a connection pool. The recoverQueue
-     * is only used when {@link com.aerospike.client.policy.Policy#timeoutDelay} is true.
+     * is only used when
+     * {@link com.aerospike.client.sdk.policy.ResolvedSettings#getWaitForSocketResponseAfterCallFailsMs()}
+     * is true.
      * <p>
      * Since recoverQueue is a linked list where the size() calculation is expensive, a separate
      * counter is used to track recoverQueue.size().
@@ -677,9 +920,44 @@ public class ClusterTend implements Runnable {
         return invalidNodeCount;
     }
 
+    /**
+     * Return if tend thread is current running.
+     */
+    public final boolean isTendRunning() {
+        return tendThread != null && tendThread.isAlive();
+    }
+
+    public void closeTranslator() {
+        if (! translatorClosed.compareAndSet(false, true)) {
+            return;
+        }
+        closeTranslator(addressTranslator, def);
+    }
+
+    /**
+     * Close a translator and log, not throw, a close failure. Used directly when cluster
+     * construction fails before the {@code ClusterTend} that owns the translator exists.
+     */
+    public static void closeTranslator(AddressTranslator translator, ClusterDefinition def) {
+        if (translator == null) {
+            return;
+        }
+
+        try {
+            translator.close();
+        }
+        catch (Throwable e) {
+            if (log.isWarnEnabled()) {
+                log.atWarn()
+                    .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                    .log("Address translator " + translatorName(translator) + " close failed: " + Util.getErrorMessage(e));
+            }
+        }
+    }
+
     public final void close() {
         // Stop cluster tend thread.
-        valid = false;
+        tendValid = false;
         Thread thread = tendThread;
         if (thread == null) {
             return;
@@ -693,6 +971,17 @@ public class ClusterTend implements Runnable {
         }
         catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * The address translator threw or returned null. The address is skipped like a strict miss.
+     */
+    static final class TranslatorFailure extends AerospikeException {
+        private static final long serialVersionUID = 1L;
+
+        TranslatorFailure(String message, Throwable e) {
+            super(message, e);
         }
     }
 }

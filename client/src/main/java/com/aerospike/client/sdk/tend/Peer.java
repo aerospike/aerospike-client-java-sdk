@@ -17,6 +17,7 @@
 package com.aerospike.client.sdk.tend;
 
 import java.util.List;
+import java.util.Set;
 
 import com.aerospike.client.sdk.Host;
 import com.aerospike.client.sdk.Node;
@@ -25,5 +26,8 @@ public final class Peer {
     public String nodeName;
     public String tlsName;
     public List<Host> hosts;
+    public List<Host> advertised;
+    public Set<Host> translated;
     public Node replaceNode;
+    public boolean alternateMissing;
 }

@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
@@ -34,13 +35,34 @@ import org.junit.jupiter.api.Test;
 
 import com.aerospike.client.sdk.SystemSettings;
 import com.aerospike.client.sdk.SystemSettingsRegistry;
+import com.aerospike.client.sdk.discovery.AwsEc2TagSeedCandidateProvider.AddressField;
+import com.aerospike.client.sdk.discovery.DiscoveryExecutionMode;
+import com.aerospike.client.sdk.discovery.DiscoverySettings;
+import com.aerospike.client.sdk.discovery.DnsSeedCandidateProvider.RecordType;
+import com.aerospike.client.sdk.discovery.SeedMergePolicy;
+import com.aerospike.client.sdk.discovery.TranslationMissMode;
 
 @DisplayName("Behavior YAML Serialization Tests")
 public class BehaviorYamlTest {
 
+    /**
+     * Cluster names whose system settings these tests load into {@link SystemSettingsRegistry}.
+     */
+    private static final String[] CLUSTER_NAMES = {"production", "development", "fast-refresh", "slow-refresh",
+        "discovery-lower", "discovery-upper", "discovery-plugin"};
+
     @AfterEach
     void resetBehaviorRegistryAfterEachYamlTest() {
         Behavior.restoreBehaviorRegistry();
+
+        // System settings loaded from YAML go to the JVM-wide SystemSettingsRegistry and take
+        // priority over code-provided settings, so reset them for the clusters of later tests.
+        SystemSettingsRegistry registry = SystemSettingsRegistry.getInstance();
+        registry.updateDefaultSettings(SystemSettings.DEFAULT);
+
+        for (String name : CLUSTER_NAMES) {
+            registry.removeClusterSettings(name);
+        }
     }
 
     /**
@@ -1263,6 +1285,139 @@ public class BehaviorYamlTest {
                 Behavior.OpShape.QUERY, Behavior.Mode.AP);
             assertNotNull(querySettings);
             assertEquals(8000, querySettings.getRecordQueueSize());
+        }
+    }
+
+    @Nested
+    @DisplayName("Discovery And Translation Tests")
+    class DiscoveryAndTranslationTests {
+
+        private DiscoverySettings discovery(String clusterName) {
+            SystemSettings settings = SystemSettingsRegistry.getInstance().getClusterSettings(clusterName);
+            assertNotNull(settings, clusterName);
+            return settings.getDiscovery();
+        }
+
+        @Test
+        @DisplayName("Should load provider, execution mode and options")
+        void testProviderExecutionModeAndOptions() throws IOException {
+            String yaml = """
+                system:
+                  discovery-plugin:
+                    discovery:
+                      provider: host-list
+                      execution_mode: tend
+                      options:
+                        service: Prod
+                        timeout: 30s
+                        port: 3000
+                        endpoints:
+                          - 127.0.0.1:3000
+                          - PT5S
+                        nested:
+                          enabled: true
+                """;
+
+            loadFromYamlString(yaml);
+            DiscoverySettings ds = discovery("discovery-plugin");
+
+            assertEquals("host-list", ds.getProvider());
+            assertEquals(DiscoveryExecutionMode.TEND, ds.getExecutionMode());
+            // Option values are passed to the provider factory as written, not converted to Durations.
+            assertEquals(Map.of("service", "Prod", "timeout", "30s", "port", 3000,
+                "endpoints", List.of("127.0.0.1:3000", "PT5S"), "nested", Map.of("enabled", true)), ds.getOptions());
+        }
+
+        @Test
+        @DisplayName("Should accept lowercase enum values")
+        void testLowercaseEnumValues() throws IOException {
+            String yaml = """
+                system:
+                  discovery-lower:
+                    discovery:
+                      provider: dns
+                      execution_mode: thread
+                      merge_policy: discovery_only
+                      dns:
+                        record_type: a
+                      aws:
+                        address_field: private_dns
+                    translation:
+                      on_miss: strict
+                """;
+
+            loadFromYamlString(yaml);
+            DiscoverySettings ds = discovery("discovery-lower");
+            SystemSettings settings = SystemSettingsRegistry.getInstance().getClusterSettings("discovery-lower");
+
+            assertEquals(DiscoveryExecutionMode.THREAD, ds.getExecutionMode());
+            assertEquals(SeedMergePolicy.DISCOVERY_ONLY, ds.getMergePolicy());
+            assertEquals(RecordType.A, ds.getDns().getRecordType());
+            assertEquals(AddressField.PRIVATE_DNS, ds.getAws().getAddressField());
+            assertEquals(TranslationMissMode.STRICT, settings.getTranslation().getOnMiss());
+        }
+
+        @Test
+        @DisplayName("Should accept uppercase enum values")
+        void testUppercaseEnumValues() throws IOException {
+            String yaml = """
+                system:
+                  discovery-upper:
+                    discovery:
+                      execution_mode: TEND
+                      merge_policy: REPLACE
+                      dns:
+                        record_type: SRV
+                      aws:
+                        address_field: PUBLIC_IP
+                    translation:
+                      on_miss: PASS_THROUGH
+                """;
+
+            loadFromYamlString(yaml);
+            DiscoverySettings ds = discovery("discovery-upper");
+            SystemSettings settings = SystemSettingsRegistry.getInstance().getClusterSettings("discovery-upper");
+
+            assertEquals(DiscoveryExecutionMode.TEND, ds.getExecutionMode());
+            assertEquals(SeedMergePolicy.REPLACE, ds.getMergePolicy());
+            assertEquals(RecordType.SRV, ds.getDns().getRecordType());
+            assertEquals(AddressField.PUBLIC_IP, ds.getAws().getAddressField());
+            assertEquals(TranslationMissMode.PASS_THROUGH, settings.getTranslation().getOnMiss());
+        }
+
+        @Test
+        @DisplayName("Should accept every enum value in either case")
+        void testEveryEnumValueInEitherCase() throws IOException {
+            for (Enum<?> value : List.<Enum<?>>of(SeedMergePolicy.MERGE, SeedMergePolicy.REPLACE,
+                SeedMergePolicy.DISCOVERY_ONLY, DiscoveryExecutionMode.THREAD, DiscoveryExecutionMode.TEND,
+                RecordType.A, RecordType.SRV, TranslationMissMode.STRICT, TranslationMissMode.PASS_THROUGH)) {
+                for (String text : new String[] {value.name().toLowerCase(), value.name()}) {
+                    String key = (value instanceof SeedMergePolicy)? "merge_policy" :
+                        (value instanceof DiscoveryExecutionMode)? "execution_mode" : null;
+                    String yaml;
+
+                    if (key != null) {
+                        yaml = "system:\n  discovery-lower:\n    discovery:\n      " + key + ": " + text + "\n";
+                    }
+                    else if (value instanceof RecordType) {
+                        yaml = "system:\n  discovery-lower:\n    discovery:\n      dns:\n        record_type: " +
+                            text + "\n";
+                    }
+                    else {
+                        yaml = "system:\n  discovery-lower:\n    translation:\n      on_miss: " + text + "\n";
+                    }
+
+                    loadFromYamlString(yaml);
+                    SystemSettings settings = SystemSettingsRegistry.getInstance().getClusterSettings("discovery-lower");
+                    DiscoverySettings ds = settings.getDiscovery();
+                    Object loaded = (value instanceof SeedMergePolicy)? ds.getMergePolicy() :
+                        (value instanceof DiscoveryExecutionMode)? ds.getExecutionMode() :
+                        (value instanceof RecordType)? ds.getDns().getRecordType() :
+                        settings.getTranslation().getOnMiss();
+
+                    assertEquals(value, loaded, text);
+                }
+            }
         }
     }
 

@@ -59,6 +59,8 @@ public class BehaviorYamlLoader {
 
     static {
         LoaderOptions loaderOptions = new LoaderOptions();
+        // Enum values are matched without regard to case, so merge, MERGE and Merge are the same.
+        loaderOptions.setEnumCaseSensitive(false);
         CustomConstructor constructor = new CustomConstructor(BehaviorYamlConfig.class, loaderOptions);
         yaml = new Yaml(constructor);
     }
@@ -87,9 +89,10 @@ public class BehaviorYamlLoader {
                 ScalarNode scalarNode = (ScalarNode) node;
                 String value = scalarNode.getValue();
 
-                // Try to detect if this is a Duration value based on format.
-                // Skip String properties (e.g. "10mb" sizes), which are parsed by the loader.
-                if (node.getType() != String.class && isDurationValue(value)) {
+                // Try to detect if this is a Duration value based on format. Only Duration
+                // properties are converted: String properties (e.g. "10mb" sizes) are parsed by the
+                // loader, and free-form values (discovery options) are passed through unchanged.
+                if (node.getType() == Duration.class && isDurationValue(value)) {
                     return DurationConstruct.parseDuration(value);
                 }
             }
@@ -559,6 +562,9 @@ public class BehaviorYamlLoader {
                 if (connConfig.getMaximumSocketIdleTime() != null) {
                     ops.maximumSocketIdleTime(connConfig.getMaximumSocketIdleTime());
                 }
+                if (connConfig.getMaximumSocketIdleTimeOnCheckout() != null) {
+                    ops.maximumSocketIdleTimeOnCheckout(connConfig.getMaximumSocketIdleTimeOnCheckout());
+                }
             });
         }
 
@@ -666,6 +672,102 @@ public class BehaviorYamlLoader {
                             });
                         }
                     });
+                }
+            });
+        }
+
+        // Apply discovery settings
+        if (config.getDiscovery() != null) {
+            BehaviorYamlConfig.SystemDiscoveryConfig discoveryConfig = config.getDiscovery();
+            builder.discovery (ops -> {
+                if (discoveryConfig.getProvider() != null) {
+                    ops.provider(discoveryConfig.getProvider());
+                }
+                if (discoveryConfig.getOptions() != null) {
+                    ops.options(discoveryConfig.getOptions());
+                }
+                if (discoveryConfig.getExecutionMode() != null) {
+                    ops.executionMode(discoveryConfig.getExecutionMode());
+                }
+                if (discoveryConfig.getMergePolicy() != null) {
+                    ops.mergePolicy(discoveryConfig.getMergePolicy());
+                }
+                if (discoveryConfig.getRefreshInterval() != null) {
+                    ops.refreshInterval(discoveryConfig.getRefreshInterval());
+                }
+                if (discoveryConfig.getRefreshTimeout() != null) {
+                    ops.refreshTimeout(discoveryConfig.getRefreshTimeout());
+                }
+                if (discoveryConfig.getTendRefreshDeadline() != null) {
+                    ops.tendRefreshDeadline(discoveryConfig.getTendRefreshDeadline());
+                }
+                if (discoveryConfig.getDns() != null) {
+                    BehaviorYamlConfig.DnsConfig dnsConfig = discoveryConfig.getDns();
+                    ops.dns(ext -> {
+                        if (dnsConfig.getNames() != null) {
+                            ext.names(dnsConfig.getNames());
+                        }
+                        if (dnsConfig.getServers() != null) {
+                            ext.servers(dnsConfig.getServers());
+                        }
+                        if (dnsConfig.getRecordType() != null) {
+                            ext.recordType(dnsConfig.getRecordType());
+                        }
+                        if (dnsConfig.getPort() != null) {
+                            ext.port(dnsConfig.getPort());
+                        }
+                        if (dnsConfig.getTlsName() != null) {
+                            ext.tlsName(dnsConfig.getTlsName());
+                        }
+                        if (dnsConfig.getTimeout() != null) {
+                            ext.timeout(dnsConfig.getTimeout());
+                        }
+                    });
+                }
+                if (discoveryConfig.getAws() != null) {
+                    BehaviorYamlConfig.AwsConfig awsConfig = discoveryConfig.getAws();
+                    ops.aws(ext -> {
+                        if (awsConfig.getRegion() != null) {
+                            ext.region(awsConfig.getRegion());
+                        }
+                        if (awsConfig.getFilters() != null) {
+                            ext.filters(awsConfig.getFilters());
+                        }
+                        if (awsConfig.getAddressField() != null) {
+                            ext.addressField(awsConfig.getAddressField());
+                        }
+                        if (awsConfig.getPort() != null) {
+                            ext.port(awsConfig.getPort());
+                        }
+                        if (awsConfig.getTlsName() != null) {
+                            ext.tlsName(awsConfig.getTlsName());
+                        }
+                        if (awsConfig.getTimeout() != null) {
+                            ext.timeout(awsConfig.getTimeout());
+                        }
+                    });
+                }
+            });
+        }
+
+        // Apply translation settings
+        if (config.getTranslation() != null) {
+            BehaviorYamlConfig.SystemTranslationConfig translationConfig = config.getTranslation();
+            builder.translation(ops -> {
+                if (translationConfig.getProvider() != null) {
+                    ops.provider(translationConfig.getProvider());
+                }
+                if (translationConfig.getOnMiss() != null) {
+                    ops.onMiss(translationConfig.getOnMiss());
+                }
+                if (translationConfig.getStaticMap() != null) {
+                    ops.staticMap(translationConfig.getStaticMap());
+                }
+                if (translationConfig.getPortMap() != null) {
+                    ops.portMap(translationConfig.getPortMap());
+                }
+                if (translationConfig.getUseServicesAlternate() != null) {
+                    ops.useServicesAlternate(translationConfig.getUseServicesAlternate());
                 }
             });
         }

@@ -17,12 +17,15 @@
 package com.aerospike.client.sdk;
 
 import java.io.Closeable;
+import java.net.InetAddress;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,10 +37,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.aerospike.client.sdk.discovery.AddressTranslator;
+import com.aerospike.client.sdk.discovery.AwsEc2TagSeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.DiscoverySettings;
+import com.aerospike.client.sdk.discovery.DnsSeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.PassThroughAddressTranslator;
+import com.aerospike.client.sdk.discovery.PortMapAddressTranslator;
+import com.aerospike.client.sdk.discovery.SeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.StaticDiscoveryConfig;
+import com.aerospike.client.sdk.discovery.StaticMapAddressTranslator;
+import com.aerospike.client.sdk.discovery.StaticSeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.StaticTranslationConfig;
+import com.aerospike.client.sdk.discovery.TranslationSettings;
 import com.aerospike.client.sdk.metrics.Histogram;
 import com.aerospike.client.sdk.metrics.IMetricsExporter;
 import com.aerospike.client.sdk.metrics.LatencyType;
@@ -52,6 +68,7 @@ import com.aerospike.client.sdk.policy.Behavior;
 import com.aerospike.client.sdk.tend.ClusterTend;
 import com.aerospike.client.sdk.tend.ConnectionRecover;
 import com.aerospike.client.sdk.tend.Partitions;
+import com.aerospike.client.sdk.tend.SeedRefresher;
 import com.aerospike.client.sdk.util.Util;
 import com.aerospike.client.sdk.util.Version;
 
@@ -108,6 +125,9 @@ public class Cluster implements Closeable {
     private final AtomicBoolean singleNodeBatchReadsWarned;
     private RecordMappingFactory recordMappingFactory = null;
     private volatile SystemSettings effectiveSystemSettings = SystemSettings.DEFAULT;
+    private volatile SeedRefresher seedRefresher;
+    private final Object seedLock = new Object();
+    private final Map<String,InetAddress> validAddresses = new ConcurrentHashMap<>();
     private MetricsSettings metricsSettings;
     private final Object metricsLock = new Object();
     private final ReentrantLock metricsSleepLock = new ReentrantLock();
@@ -155,15 +175,42 @@ public class Cluster implements Closeable {
         closed = new AtomicBoolean();
         singleNodeBatchReadsWarned = new AtomicBoolean();
 
-        this.applySystemSettings(effectiveSettings);
+        try {
+            applySystemSettings(effectiveSettings);
 
-        tend = new ClusterTend(this);
+            Host[] seeds = seedRefresher.discover();
 
-        if (def.forceSingleNode) {
-            forceSingleNode();
+            // Default TLS names when TLS enabled.
+            if (def.isTlsEnabled()) {
+                seeds = defaultTlsNames(seeds);
+            }
+
+            seedRefresher.start();
+
+            tend = new ClusterTend(this, seeds);
+
+            if (def.forceSingleNode) {
+                forceSingleNode();
+            }
+            else {
+                tend.runThread();
+            }
         }
-        else {
-            tend.runThread();
+        catch (Throwable t) {
+            // applySystemSettings() cleans up its own refresher or provider and leaves
+            // seedRefresher null when it fails.
+            if (seedRefresher != null) {
+                seedRefresher.abort();
+            }
+
+            if (tend != null) {
+                tend.closeTranslator();
+            }
+            else {
+                // Failed before ClusterTend, which owns the translator, was created.
+                ClusterTend.closeTranslator(def.getAddressTranslator(), def);
+            }
+            throw t;
         }
     }
 
@@ -303,6 +350,13 @@ public class Cluster implements Closeable {
     }
 
     /**
+     * Return cluster tend instance.
+     */
+    public ClusterTend getClusterTend() {
+        return tend;
+    }
+
+    /**
      * Gets the cluster name.
      *
      * <p>This may be the name provided via {@code validateClusterName()}, or the
@@ -324,8 +378,14 @@ public class Cluster implements Closeable {
     }
 
     /**
-     * Applies system settings dynamically to this cluster.
-     * Called by {@link SystemSettingsRegistry} when settings are updated.
+     * Applies system settings to this cluster. Called by the constructor and by
+     * {@link SystemSettingsRegistry} when settings are updated.
+     *
+     * <p>Every step that can fail (building the seed candidate provider, validating the discovery
+     * settings and, on an update, the first refresh of a new provider) runs before any setting is
+     * changed. A rejected update throws and leaves the cluster running with its previous settings
+     * and seed refresher. On an update that changes the discovery settings, the new refresher is
+     * started and its seeds published before the old refresher is closed.</p>
      *
      * <p><b>Note:</b> This is an internal method and should not be called directly.
      * System settings are automatically managed by the registry.</p>
@@ -338,8 +398,59 @@ public class Cluster implements Closeable {
         }
 
         //System.out.println("FINAL SYSTEM SETTINGS=" + settings.toString());
-        this.effectiveSystemSettings = settings;
 
+        // The constructor discovers and starts its refresher itself, after ClusterTend exists.
+        boolean update = seedRefresher != null;
+        int tendInterval = (settings.getTendInterval() != null)?
+            (int)settings.getTendInterval().toMillis() : def.tendInterval;
+        DiscoverySettings ds = settings.getDiscovery();
+        SeedCandidateProvider provider = null;
+        SeedRefresher refresher = null;
+        Host[] seeds = null;
+
+        Duration checkoutIdle = settings.getMaximumSocketIdleTimeOnCheckout();
+
+        if (checkoutIdle != null && checkoutIdle.isNegative()) {
+            throw new AerospikeException("Invalid maximumSocketIdleTimeOnCheckout: " + checkoutIdle +
+                ". Must be >= 0");
+        }
+
+        // The address translator and the services list are chosen when the cluster is created.
+        TranslationSettings ts = settings.getTranslation();
+        AddressTranslator translator = update ? null : createTranslator(ts);
+
+        try {
+            if (! update || ! ds.equals(effectiveSystemSettings.getDiscovery())) {
+                provider = createSeedProvider(ds);
+                refresher = new SeedRefresher(provider, def, ds, def.getHosts(), this::setSeeds);
+                refresher.validate(tendInterval);
+
+                if (update) {
+                    seeds = refresher.discover();
+
+                    if (def.isTlsEnabled()) {
+                        seeds = defaultTlsNames(seeds);
+                    }
+                    refresher.start();
+                }
+            }
+            else {
+                // Same discovery settings, but the tend mode refresh schedule depends on the
+                // tend interval.
+                seedRefresher.validate(tendInterval);
+            }
+        }
+        catch (Throwable t) {
+            if (refresher != null) {
+                refresher.abort();
+            }
+            else if (provider != null) {
+                SeedRefresher.closeProvider(provider);
+            }
+            throw t;
+        }
+
+        // Nothing below rejects the settings.
         if (settings.getMinimumConnectionsPerNode() != null) {
             setMinConnsPerNode(settings.getMinimumConnectionsPerNode());
         }
@@ -356,40 +467,38 @@ public class Cluster implements Closeable {
             def.errorRateWindow = settings.getNumTendIntervalsInErrorWindow();
         }
 
-        if (settings.getTendInterval() != null) {
-            this.def.tendInterval = (int)settings.getTendInterval().toMillis();
-        }
+        def.tendInterval = tendInterval;
 
         if (settings.getMaximumSocketIdleTime() != null) {
-            this.def.maxSocketIdleNanosTrim = settings.getMaximumSocketIdleTime().toNanos();
+            def.maxSocketIdleNanosTrim = settings.getMaximumSocketIdleTime().toNanos();
         }
 
-        if (settings.getMetrics() != null) {
-            MetricsSettings metrics = settings.getMetrics();
+        if (settings.getMaximumSocketIdleTimeOnCheckout() != null) {
+            def.maxSocketIdleNanosTran = settings.getMaximumSocketIdleTimeOnCheckout().toNanos();
+        }
 
-            if (metrics.getEnabled()) {
-                synchronized(metricsLock) {
-                    enableMetricsInternal(metrics);
-                }
+        def.translationOnMiss = ts.getOnMiss();
+
+        if (! update) {
+            if (translator != null) {
+                def.addressTranslator = translator;
             }
-            else if (metricsEnabled) {
-                synchronized(metricsLock) {
-                    disableMetricsInternal();
-                }
+            else if (! isEmpty(ts.getStaticMap())) {
+                // A static_map without a provider is the ipMap.
+                def.ipMap = ts.getStaticMap();
+            }
+
+            if (ts.getUseServicesAlternate() != null) {
+                def.useServicesAlternate = ts.getUseServicesAlternate();
             }
         }
 
-        // Currently, the Aerospike Java client does not support dynamic updates
-        // to system-level settings like connection pool sizes, socket idle times,
-        // circuit breaker settings, or tend intervals.
-        //
-        // These settings are applied at connection time via ClientPolicy.
-        // This method is a placeholder for future enhancement.
-        //
-        // When dynamic updates become available, implement them here:
-        // - client.setMinConnsPerNode(settings.getMinimumConnectionsPerNode())
-        // - client.setMaxConnsPerNode(settings.getMaximumConnectionsPerNode())
-        // - etc.
+        if (refresher != null) {
+            def.seedCandidateProvider = provider;
+            replaceSeedRefresher(refresher, seeds);
+        }
+
+        this.effectiveSystemSettings = settings;
 
         if (log.isInfoEnabled()) {
             log.atInfo()
@@ -412,6 +521,238 @@ public class Cluster implements Closeable {
                     this.def.maxSocketIdleNanosTrim
             );
         }
+
+        // Metrics run last. A metrics failure is thrown with every other setting applied.
+        if (settings.getMetrics() != null) {
+            MetricsSettings metrics = settings.getMetrics();
+
+            if (metrics.getEnabled()) {
+                synchronized(metricsLock) {
+                    enableMetricsInternal(metrics);
+                }
+            }
+            else if (metricsEnabled) {
+                synchronized(metricsLock) {
+                    disableMetricsInternal();
+                }
+            }
+        }
+    }
+
+    private SeedCandidateProvider createSeedProvider(DiscoverySettings ds) {
+        String provider = ds.getProvider();
+
+        if (provider.length() == 0 || provider.equals(StaticDiscoveryConfig.STATIC)) {
+            return new StaticSeedCandidateProvider(def.getHosts());
+        }
+
+        if (provider.equals(StaticDiscoveryConfig.DNS)) {
+            return new DnsSeedCandidateProvider(ds.getDns());
+        }
+
+        if (provider.equals(StaticDiscoveryConfig.AWS_TAGS)) {
+            return new AwsEc2TagSeedCandidateProvider(ds.getAws());
+        }
+
+        Map<String,Function<Map<String,Object>,SeedCandidateProvider>> factories = ds.getProviderFactories();
+
+        if (factories == null || ! factories.containsKey(provider)) {
+            List<String> valid = new ArrayList<>(StaticDiscoveryConfig.PROVIDERS);
+
+            if (factories != null) {
+                valid.addAll(factories.keySet());
+            }
+            throw new AerospikeException("Invalid discovery provider '" + provider + "': valid values: " +
+                String.join(", ", valid));
+        }
+        return buildSeedProvider(provider, ds.getOptions(), factories);
+    }
+
+    /**
+     * Return the address translator selected by the translation system settings, or null when
+     * they select none. With no provider, a port_map selects port-map, and a static_map is applied
+     * as the ipMap, or selects static-map when a translator was set in code. A selected translator
+     * replaces one set with {@link ClusterDefinition#addressTranslator}, as system settings take
+     * priority over code.
+     */
+    private AddressTranslator createTranslator(TranslationSettings ts) {
+        String provider = (ts.getProvider() != null)? ts.getProvider() : "";
+        Map<String,String> staticMap = ts.getStaticMap();
+        Map<String,String> portMap = ts.getPortMap();
+
+        if (provider.isEmpty()) {
+            if (! isEmpty(staticMap) && ! isEmpty(portMap)) {
+                throw new AerospikeException("Invalid translation settings: static_map and port_map are both set. " +
+                    "Set translation provider to " + StaticTranslationConfig.STATIC_MAP + " or " +
+                    StaticTranslationConfig.PORT_MAP);
+            }
+
+            if (! isEmpty(portMap)) {
+                provider = StaticTranslationConfig.PORT_MAP;
+            }
+            else if (! isEmpty(staticMap) && def.addressTranslator != null) {
+                // The static_map must replace the translator set in code, which an ipMap would not.
+                provider = StaticTranslationConfig.STATIC_MAP;
+            }
+            else {
+                return null;
+            }
+        }
+
+        AddressTranslator translator;
+
+        switch (provider) {
+        case StaticTranslationConfig.STATIC_MAP:
+            ignoredMap("port_map", portMap, provider);
+            translator = new StaticMapAddressTranslator(isEmpty(staticMap)? Map.of() : staticMap);
+            break;
+
+        case StaticTranslationConfig.PORT_MAP:
+            ignoredMap("static_map", staticMap, provider);
+            translator = new PortMapAddressTranslator(isEmpty(portMap)? Map.of() : portMap);
+            break;
+
+        case StaticTranslationConfig.PASS_THROUGH:
+            ignoredMap("static_map", staticMap, provider);
+            ignoredMap("port_map", portMap, provider);
+            translator = PassThroughAddressTranslator.INSTANCE;
+            break;
+
+        default:
+            throw new AerospikeException("Invalid translation provider '" + provider + "': valid values: " +
+                String.join(", ", StaticTranslationConfig.PROVIDERS));
+        }
+
+        if (def.addressTranslator != null && log.isInfoEnabled()) {
+            log.atInfo()
+                .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                .log("Address translator " + provider + " from the translation settings replaces the " +
+                    "address translator set on the cluster definition");
+        }
+        return translator;
+    }
+
+    private void ignoredMap(String name, Map<String,String> map, String provider) {
+        if (! isEmpty(map) && log.isWarnEnabled()) {
+            log.atWarn()
+                .addKeyValue(Cluster.CONTEXT, def.getClusterName())
+                .log("Translation " + name + " is ignored: translation provider is " + provider);
+        }
+    }
+
+    private static boolean isEmpty(Map<String,String> map) {
+        return map == null || map.isEmpty();
+    }
+
+    /**
+     * Install a new seed refresher. On an update, publish its first seeds and close the old one.
+     * The tend thread calls the refresher only while holding {@link #seedLock}, so after the swap
+     * it never calls the old refresher again. A cluster that closed during the update gets no
+     * new refresher; it is aborted instead.
+     */
+    private void replaceSeedRefresher(SeedRefresher refresher, Host[] seeds) {
+        SeedRefresher old;
+        boolean installed;
+
+        synchronized (seedLock) {
+            installed = ! closed.get();
+            old = seedRefresher;
+
+            if (installed) {
+                seedRefresher = refresher;
+            }
+        }
+
+        if (! installed) {
+            // close() has run, or will, against the refresher installed before this update.
+            refresher.abort();
+            return;
+        }
+
+        if (seeds != null) {
+            setSeeds(seeds);
+        }
+
+        if (old != null) {
+            old.close();
+        }
+    }
+
+    private Host[] defaultTlsNames(Host[] hosts) {
+        if (tlsNamesExist(hosts)) {
+            return hosts;
+        }
+
+        String tlsName = def.tlsBuilder.getTlsName();
+        Host[] newHosts = new Host[hosts.length];
+
+        for (int i = 0; i < hosts.length; i++) {
+            Host originalHost = hosts[i];
+
+            // Only create new Host with TLS name if the existing host doesn't have one
+            if (originalHost.tlsName == null) {
+                newHosts[i] = new Host(originalHost.name, tlsName, originalHost.port);
+            }
+            else {
+                // Keep the existing host as-is if it already has a TLS name
+                newHosts[i] = originalHost;
+            }
+        }
+        return newHosts;
+    }
+
+    private boolean tlsNamesExist(Host[] hosts) {
+        for (Host host : hosts) {
+            if (host.tlsName == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public final void refreshSeedRefresher() {
+        seedRefresher.requestRefresh();
+    }
+
+    public final void closeSeedRefresher() {
+        currentSeedRefresher().close();
+    }
+
+    public final void tendSeedRefresher(int tendCount) {
+        synchronized (seedLock) {
+            seedRefresher.tend(tendCount, def.getTendInterval());
+        }
+    }
+
+    private SeedRefresher currentSeedRefresher() {
+        synchronized (seedLock) {
+            return seedRefresher;
+        }
+    }
+
+    final void setSeeds(Host[] hosts) {
+        if (def.tlsBuilder != null) {
+            hosts = defaultTlsNames(hosts);
+        }
+        tend.setSeeds(hosts);
+    }
+
+    private static <T> T buildSeedProvider(
+        String name, Map<String,Object> options, Map<String,Function<Map<String,Object>,T>> factories
+    ) {
+        T instance;
+
+        try {
+            instance = factories.get(name).apply(options);
+        }
+        catch (Throwable e) {
+            throw new AerospikeException("Invalid value '" + name + "': factory failed: " + e, e);
+        }
+
+        if (instance == null) {
+            throw new AerospikeException("Invalid value '" + name + "': factory returned null");
+        }
+        return instance;
     }
 
     public final void enableMetrics(MetricsSettings settings) {
@@ -730,6 +1071,20 @@ public class Cluster implements Closeable {
      */
     public final HashMap<String,Partitions> getPartitionMap() {
         return partitionMap;
+    }
+
+    /**
+     * Return address from host. For internal use only.
+     */
+    public InetAddress getValidAddress(Host host) {
+        return validAddresses.get(host.name + ':' + host.port);
+    }
+
+    /**
+     * Set address for host. For internal use only.
+     */
+    public void setValidAddress(Host host, InetAddress address) {
+        validAddresses.put(host.name + ':' + host.port, address);
     }
 
     /**
@@ -1274,6 +1629,16 @@ public class Cluster implements Closeable {
     }
 
     /**
+     * Return true if a pooled connection last used at {@code lastUsed}, a {@link System#nanoTime()}
+     * value, may be used by a command: maximumSocketIdleTimeOnCheckout is zero, or the connection
+     * has not been idle longer.
+     */
+    public final boolean isConnCurrentTran(long lastUsed) {
+        long max = def.maxSocketIdleNanosTran;
+        return max == 0 || (System.nanoTime() - lastUsed) <= max;
+    }
+
+    /**
      * Checks if the cluster tend mechanism is currently active.
      *
      * <p>The cluster tend mechanism is responsible for monitoring the cluster
@@ -1472,7 +1837,7 @@ public class Cluster implements Closeable {
      * never sees a node in both the active nodes and departed nodes lists.
      * For internal use only.
      */
-    public void metricsNodeClose(HashSet<Node> nodesToRemove, Runnable removeAction) {
+    public void metricsNodeClose(Set<Node> nodesToRemove, Runnable removeAction) {
         synchronized(metricsLock) {
             if (metricsEnabled) {
                 try {
@@ -1530,7 +1895,29 @@ public class Cluster implements Closeable {
             return;
         }
 
+        // The tend thread closes the seed provider and address translator on exit, so close them here
+        // only if it never ran. A discovery thread is stopped here, so close waits for its refresh in
+        // flight.
+        boolean tendRunning = tend.isTendRunning();
+        SeedRefresher refresher = currentSeedRefresher();
+
+        // Stop a discovery thread before waiting for the tend thread. Otherwise the exiting tend
+        // thread stops it first and close does not wait for its refresh in flight.
+        if (refresher.isThreaded()) {
+            refresher.close();
+        }
+
         tend.close();
+
+        if (! tendRunning && ! refresher.isThreaded()) {
+            refresher.close();
+        }
+
+        if (! tendRunning) {
+            tend.closeTranslator();
+        }
+
+        validAddresses.clear();
 
         synchronized(metricsLock) {
             try {

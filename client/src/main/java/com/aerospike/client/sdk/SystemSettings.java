@@ -17,14 +17,26 @@
 package com.aerospike.client.sdk;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import com.aerospike.client.sdk.discovery.AwsEc2TagSeedCandidateProvider.AddressField;
+import com.aerospike.client.sdk.discovery.AwsEnvironment;
+import com.aerospike.client.sdk.discovery.DiscoveryExecutionMode;
+import com.aerospike.client.sdk.discovery.DiscoverySettings;
+import com.aerospike.client.sdk.discovery.DiscoverySettings.DiscoveryTweaks;
+import com.aerospike.client.sdk.discovery.DnsSeedCandidateProvider;
+import com.aerospike.client.sdk.discovery.SeedMergePolicy;
+import com.aerospike.client.sdk.discovery.TranslationMissMode;
+import com.aerospike.client.sdk.discovery.TranslationSettings;
+import com.aerospike.client.sdk.discovery.TranslationSettings.TranslationTweaks;
 import com.aerospike.client.sdk.metrics.MetricsExporterType;
 import com.aerospike.client.sdk.metrics.MetricsSettings;
 import com.aerospike.client.sdk.metrics.MetricsSettings.MetricsTweaks;
+
 
 /**
  * System-level settings that apply to an entire Cluster instance.
@@ -80,6 +92,7 @@ public class SystemSettings {
     private final Integer minimumConnectionsPerNode;
     private final Integer maximumConnectionsPerNode;
     private final Duration maximumSocketIdleTime;
+    private final Duration maximumSocketIdleTimeOnCheckout;
 
     // ===== Circuit Breaker Settings =====
     private final Integer numTendIntervalsInErrorWindow;
@@ -96,6 +109,10 @@ public class SystemSettings {
     // ===== Metrics Settings =====
     private final MetricsSettings metrics;
 
+    // ===== Discovery Settings =====
+    private final DiscoverySettings discovery;
+    private final TranslationSettings translation;
+
     /**
      * Hard-coded default system settings.
      * These are the lowest priority and serve as the base for all other settings.
@@ -105,6 +122,7 @@ public class SystemSettings {
             .minimumConnectionsPerNode(0)
             .maximumConnectionsPerNode(100)
             .maximumSocketIdleTime(Duration.ofSeconds(55))
+            .maximumSocketIdleTimeOnCheckout(Duration.ZERO)
         )
         .circuitBreaker(ops -> ops
             .numTendIntervalsInErrorWindow(1)
@@ -142,12 +160,58 @@ public class SystemSettings {
                 )
             )
         )
+        .discovery(ops -> ops
+            .provider("")
+            .options(new HashMap<>())
+            .mergePolicy(SeedMergePolicy.MERGE)
+            .executionMode(DiscoveryExecutionMode.THREAD)
+            .refreshInterval(Duration.ofSeconds(30))
+            .refreshTimeout(Duration.ofSeconds(10))
+            .tendRefreshDeadline(Duration.ofMillis(100))
+            .dns(dops -> dops
+                .names(new ArrayList<>(0))
+                .recordType(DnsSeedCandidateProvider.RecordType.A)
+                .port(3000)
+                .tlsName(null)
+                // 0: the default of the execution mode, DnsSeedCandidateProvider.DEFAULT_THREAD_TIMEOUT
+                // or DEFAULT_TEND_TIMEOUT, applied when the seed refresher is created.
+                .timeout(Duration.ZERO)
+                .servers(new ArrayList<>(0))
+                .providerUrl("")
+                .serverCount(0)
+            )
+            .aws(aops -> aops
+                .region("")
+                .filters(new HashMap<>())
+                .addressField(AddressField.PRIVATE_IP)
+                .port(3000)
+                .tlsName(null)
+                .timeout(Duration.ofSeconds(5))
+                .endpoint(null)
+                .uri(null)
+                .hostHeader("")
+                .path("")
+                .query("")
+                .env(AwsEnvironment.SYSTEM)
+                .xml(null)
+                //.credentials(null, null, null) Leave credentials at null.
+                //.credentialsHook(null) Leave credentialsHook at null.
+            )
+        )
+        .translation(ops -> ops
+            .provider("")
+            .options(new HashMap<>())
+            .onMiss(TranslationMissMode.PASS_THROUGH)
+            .staticMap(new HashMap<>())
+            .portMap(new HashMap<>())
+        )
         .build();
 
     private SystemSettings(Builder builder) {
         this.minimumConnectionsPerNode = builder.minimumConnectionsPerNode;
         this.maximumConnectionsPerNode = builder.maximumConnectionsPerNode;
         this.maximumSocketIdleTime = builder.maximumSocketIdleTime;
+        this.maximumSocketIdleTimeOnCheckout = builder.maximumSocketIdleTimeOnCheckout;
         this.numTendIntervalsInErrorWindow = builder.numTendIntervalsInErrorWindow;
         this.maximumErrorsInErrorWindow = builder.maximumErrorsInErrorWindow;
         this.tendInterval = builder.tendInterval;
@@ -155,6 +219,8 @@ public class SystemSettings {
         this.sleepBetweenAttempts = builder.sleepBetweenAttempts;
         this.numberOfAttempts = builder.numberOfAttempts;
         this.metrics = new MetricsSettings(builder.metrics);
+        this.discovery = new DiscoverySettings(builder.discovery);
+        this.translation = new TranslationSettings(builder.translation);
     }
 
     /**
@@ -185,6 +251,8 @@ public class SystemSettings {
             ? this.maximumConnectionsPerNode : base.maximumConnectionsPerNode;
         merged.maximumSocketIdleTime = this.maximumSocketIdleTime != null
             ? this.maximumSocketIdleTime : base.maximumSocketIdleTime;
+        merged.maximumSocketIdleTimeOnCheckout = this.maximumSocketIdleTimeOnCheckout != null
+            ? this.maximumSocketIdleTimeOnCheckout : base.maximumSocketIdleTimeOnCheckout;
 
         // Circuit Breaker
         merged.numTendIntervalsInErrorWindow = this.numTendIntervalsInErrorWindow != null
@@ -207,6 +275,10 @@ public class SystemSettings {
         // Metrics
         merged.metrics = this.metrics.mergeWith(base.metrics);
 
+        // Discovery
+        merged.discovery = this.discovery.mergeWith(base.discovery);
+        merged.translation = this.translation.mergeWith(base.translation);
+
         return merged.build();
     }
 
@@ -214,6 +286,7 @@ public class SystemSettings {
     public Integer getMinimumConnectionsPerNode() { return minimumConnectionsPerNode; }
     public Integer getMaximumConnectionsPerNode() { return maximumConnectionsPerNode; }
     public Duration getMaximumSocketIdleTime() { return maximumSocketIdleTime; }
+    public Duration getMaximumSocketIdleTimeOnCheckout() { return maximumSocketIdleTimeOnCheckout; }
     public Integer getNumTendIntervalsInErrorWindow() { return numTendIntervalsInErrorWindow; }
     public Integer getMaximumErrorsInErrorWindow() { return maximumErrorsInErrorWindow; }
     public Duration getTendInterval() { return tendInterval; }
@@ -221,6 +294,8 @@ public class SystemSettings {
     public Duration getSleepBetweenAttempts() { return sleepBetweenAttempts; }
     public Integer getNumberOfAttempts() { return numberOfAttempts; }
     public MetricsSettings getMetrics() { return metrics; }
+    public DiscoverySettings getDiscovery() { return discovery; }
+    public TranslationSettings getTranslation() { return translation; }
 
     @Override
     public boolean equals(Object o) {
@@ -234,20 +309,24 @@ public class SystemSettings {
         return Objects.equals(minimumConnectionsPerNode, that.minimumConnectionsPerNode) &&
                Objects.equals(maximumConnectionsPerNode, that.maximumConnectionsPerNode) &&
                Objects.equals(maximumSocketIdleTime, that.maximumSocketIdleTime) &&
+               Objects.equals(maximumSocketIdleTimeOnCheckout, that.maximumSocketIdleTimeOnCheckout) &&
                Objects.equals(numTendIntervalsInErrorWindow, that.numTendIntervalsInErrorWindow) &&
                Objects.equals(maximumErrorsInErrorWindow, that.maximumErrorsInErrorWindow) &&
                Objects.equals(tendInterval, that.tendInterval) &&
                Objects.equals(implicitBatchWriteTransactions, that.implicitBatchWriteTransactions) &&
                Objects.equals(sleepBetweenAttempts, that.sleepBetweenAttempts) &&
                Objects.equals(numberOfAttempts, that.numberOfAttempts) &&
-               Objects.equals(metrics, that.metrics);
+               Objects.equals(metrics, that.metrics) &&
+               Objects.equals(discovery, that.discovery) &&
+               Objects.equals(translation, that.translation);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(minimumConnectionsPerNode, maximumConnectionsPerNode, maximumSocketIdleTime,
-           numTendIntervalsInErrorWindow, maximumErrorsInErrorWindow, tendInterval,
-           implicitBatchWriteTransactions, sleepBetweenAttempts, numberOfAttempts, metrics);
+           maximumSocketIdleTimeOnCheckout, numTendIntervalsInErrorWindow, maximumErrorsInErrorWindow, tendInterval,
+           implicitBatchWriteTransactions, sleepBetweenAttempts, numberOfAttempts, metrics,
+           discovery, translation);
     }
 
     @Override
@@ -256,6 +335,7 @@ public class SystemSettings {
                "minConns=" + minimumConnectionsPerNode +
                ", maxConns=" + maximumConnectionsPerNode +
                ", socketIdleTime=" + maximumSocketIdleTime +
+               ", socketIdleTimeOnCheckout=" + maximumSocketIdleTimeOnCheckout +
                ", errorWindow=" + numTendIntervalsInErrorWindow +
                ", maxErrors=" + maximumErrorsInErrorWindow +
                ", tendInterval=" + tendInterval +
@@ -263,6 +343,8 @@ public class SystemSettings {
                ", sleepBetweenAttempts=" + sleepBetweenAttempts +
                ", numberOfAttempts=" + numberOfAttempts +
                ", metrics=" + metrics +
+               ", discovery=" + discovery +
+               ", translation=" + translation +
                '}';
     }
 
@@ -273,6 +355,7 @@ public class SystemSettings {
         private Integer minimumConnectionsPerNode;
         private Integer maximumConnectionsPerNode;
         private Duration maximumSocketIdleTime;
+        private Duration maximumSocketIdleTimeOnCheckout;
         private Integer numTendIntervalsInErrorWindow;
         private Integer maximumErrorsInErrorWindow;
         private Duration tendInterval;
@@ -280,6 +363,8 @@ public class SystemSettings {
         private Duration sleepBetweenAttempts;
         private Integer numberOfAttempts;
         private MetricsSettings.Builder metrics = MetricsSettings.builder();
+        private DiscoverySettings.Builder discovery = DiscoverySettings.builder();
+        private TranslationSettings.Builder translation = TranslationSettings.builder();
 
         /**
          * Configure connection settings using a lambda.
@@ -379,6 +464,28 @@ public class SystemSettings {
         }
 
         /**
+         * Configure network discovery settings using a lambda.
+         *
+         * @param configurator lambda to configure discovery settings
+         * @return this builder for method chaining
+         */
+        public Builder discovery(Consumer<DiscoveryTweaks> configurator) {
+            configurator.accept(new DiscoverySettings.DiscoveryTweaksImpl(discovery));
+            return this;
+        }
+
+        /**
+         * Configure network translation settings using a lambda.
+         *
+         * @param configurator lambda to configure translation settings
+         * @return this builder for method chaining
+         */
+        public Builder translation(Consumer<TranslationTweaks> configurator) {
+            configurator.accept(new TranslationSettings.TranslationTweaksImpl(translation));
+            return this;
+        }
+
+        /**
          * Builds the SystemSettings instance.
          */
         public SystemSettings build() {
@@ -417,6 +524,26 @@ public class SystemSettings {
          * @return this tweaks instance for method chaining
          */
         ConnectionsTweaks maximumSocketIdleTime(Duration duration);
+
+        /**
+         * Sets the maximum time a pooled connection may have been idle when a command takes it
+         * from the pool. A connection idle longer is closed and another is used. Zero disables
+         * the check.
+         * <p>
+         * {@link #maximumSocketIdleTime} only trims connections above
+         * {@link #minimumConnectionsPerNode}, so the reserve connections kept by
+         * minimumConnectionsPerNode are never closed for being idle. Set this when something
+         * between the client and the server drops idle connections, such as an AWS Network Load
+         * Balancer (350 second idle timeout), or a server with {@code proto-fd-idle-ms} set: use a
+         * value a few seconds under that timeout, so a command never uses a connection that was
+         * already dropped.
+         * <p>
+         * Default: 0 (no check)
+         *
+         * @param duration maximum idle time at checkout, or zero for no check
+         * @return this tweaks instance for method chaining
+         */
+        ConnectionsTweaks maximumSocketIdleTimeOnCheckout(Duration duration);
     }
 
     /**
@@ -543,6 +670,12 @@ public class SystemSettings {
         @Override
         public ConnectionsTweaks maximumSocketIdleTime(Duration duration) {
             builder.maximumSocketIdleTime = duration;
+            return this;
+        }
+
+        @Override
+        public ConnectionsTweaks maximumSocketIdleTimeOnCheckout(Duration duration) {
+            builder.maximumSocketIdleTimeOnCheckout = duration;
             return this;
         }
     }
