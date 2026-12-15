@@ -123,7 +123,7 @@ public final class MetricsWriter implements IMetricsExporter {
 		sb.setLength(0);
 		sb.append(now.format(TimestampFormat));
 		sb.append(" header(7)");
-		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,cluster_latencies[],nodes[]]");
+		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,nodes_active,cluster_latencies[],nodes[]]");
 		sb.append(" labels[name,value]");
 		sb.append(" nodes[name,address,port,connection_open_failure,connection_tls_handshake_failure,connection_auth_failure,conns_in_use,conns_in_pool,conns_opened,conns_closed,conn_latency[],namespaces[]]");
 		sb.append(" namespaces[name,errors,client_timeouts,server_timeouts,key_busy,record_too_big,device_overload,bytes_in,bytes_out,latency[]]");
@@ -144,14 +144,14 @@ public final class MetricsWriter implements IMetricsExporter {
 		sb.append(" cluster[");
 		sb.append(ms.clusterName);
 		sb.append(',');
-		sb.append("java-sdk");
+		sb.append("java-sdk"); // client_type
 		sb.append(',');
-		sb.append(ms.clientVersion);
+		sb.append(ms.clientVersion); // client_version
 		sb.append(',');
-        sb.append(ms.appId);
+        sb.append(ms.appId); // app_id
 		sb.append(',');
 
-		Map<String,String> map = ms.labels;
+		Map<String,String> map = ms.labels; // label.*
 
 		sb.append("[");
 		for (String key : map.keySet()) {
@@ -164,15 +164,15 @@ public final class MetricsWriter implements IMetricsExporter {
 		sb.append("]");
 
 		sb.append(',');
-		sb.append(ms.cpuPercent);
+		sb.append(ms.cpuPercent); // cluster.cpu.percent
 		sb.append(',');
-		sb.append(ms.memoryBytes);
+		sb.append(ms.memoryBytes); // cluster.memory.bytes
 		sb.append(',');
-		sb.append(ms.recoverQueueSize);
+		sb.append(ms.recoverQueueSize); // cluster.recover_queue.size
 		sb.append(',');
-		sb.append(ms.invalidNodeCount);
+		sb.append(ms.invalidNodeCount); // cluster.nodes.invalid
         sb.append(',');
-        sb.append(ms.commandCount);
+        sb.append(ms.commandCount); // cluster.command.count
 
         UsageMetricsSnapshot usage = ms.usage;
 
@@ -211,6 +211,8 @@ public final class MetricsWriter implements IMetricsExporter {
         sb.append(ms.validationTlsHandshakeFailure);
         sb.append(',');
         sb.append(ms.validationAuthFailure);
+        sb.append(',');
+        sb.append(ms.nodes.length); // cluster.nodes.active
         sb.append(',');
         writeLatencies(ms.clusterLatencies);
         sb.append(",[");
