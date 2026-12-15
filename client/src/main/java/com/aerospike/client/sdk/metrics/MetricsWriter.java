@@ -204,7 +204,7 @@ public final class MetricsWriter implements IMetricsExporter {
         sb.append(usage.transaction); // feature.transaction
 
         sb.append(',');
-		sb.append(ms.commandRetries);
+		sb.append(ms.commandRetries); // cluster.command.retries
         sb.append(',');
         sb.append(ms.validationOpenFailure);
         sb.append(',');
@@ -268,7 +268,7 @@ public final class MetricsWriter implements IMetricsExporter {
         sb.append(",[");
 
         if (node.connLatency != null) {
-            writeLatency(node.connLatency);
+            writeLatency(node.connLatency); // node.latency.conn
         }
 		sb.append("],[");
 
@@ -283,21 +283,21 @@ public final class MetricsWriter implements IMetricsExporter {
 
             sb.append(ns.namespace);
             sb.append(',');
-            sb.append(ns.errors);
+            sb.append(ns.errors); // namespace.errors
             sb.append(',');
-            sb.append(ns.clientTimeouts);
+            sb.append(ns.clientTimeouts); // command.timeout.client
             sb.append(',');
-            sb.append(ns.serverTimeouts);
+            sb.append(ns.serverTimeouts); // command.timeout.server
             sb.append(',');
-            sb.append(ns.keyBusy);
+            sb.append(ns.keyBusy); // namespace.key_busy
             sb.append(',');
-            sb.append(ns.recordTooBig);
+            sb.append(ns.recordTooBig); // namespace.record_too_big
             sb.append(',');
-            sb.append(ns.deviceOverload);
+            sb.append(ns.deviceOverload); // namespace.device_overload
             sb.append(',');
-            sb.append(ns.bytesIn);
+            sb.append(ns.bytesIn); //namespace.bytes_in
             sb.append(',');
-            sb.append(ns.bytesOut);
+            sb.append(ns.bytesOut); // namespace.bytes_out
             sb.append(',');
             writeLatencies(ns.latencies);
             sb.append(']');
@@ -318,6 +318,7 @@ public final class MetricsWriter implements IMetricsExporter {
                 comma = true;
             }
 
+            // {cluster,namespace}.latency.{read,write,batch,query}
             writeLatency(latency);
         }
         sb.append(']');
