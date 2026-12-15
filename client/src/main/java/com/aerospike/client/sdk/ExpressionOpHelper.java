@@ -54,6 +54,7 @@ public final class ExpressionOpHelper {
      * @return Aerospike {@link Operation} for expression read
      */
     public static Operation createReadOp(String binName, String ael, int flags, Cluster cluster) {
+        cluster.addAelOperateCount();
         return ExpOperation.read(binName, AelMaterializer.expressionFromString(cluster, ael), flags);
     }
 
@@ -68,6 +69,7 @@ public final class ExpressionOpHelper {
      * @return Aerospike {@link Operation} for expression read
      */
     public static Operation createReadOp(String binName, String ael, Object[] params, int flags, Cluster cluster) {
+        cluster.addAelOperateCount();
         return ExpOperation.read(binName, AelMaterializer.expressionFromString(cluster, ael, params), flags);
     }
 
@@ -103,6 +105,7 @@ public final class ExpressionOpHelper {
      * @return Aerospike {@link Operation} for expression read
      */
     public static Operation createReadOp(String binName, PreparedAel ael, Object[] params, int flags, Cluster cluster) {
+        cluster.addAelOperateCount();
         return ExpOperation.read(binName, AelMaterializer.expressionFromPrepared(cluster, ael, params), flags);
     }
 
@@ -114,7 +117,11 @@ public final class ExpressionOpHelper {
      * @param flags {@link com.aerospike.client.sdk.exp.ExpReadFlags} bitmask
      * @return Aerospike {@link Operation} for expression read
      */
-    public static Operation createReadOp(String binName, Exp exp, int flags) {
+    public static Operation createReadOp(String binName, Exp exp, int flags, Cluster cluster) {
+        // cluster is null in cases where the readOp is created for a side-loaded test.
+        if (cluster != null) {
+            cluster.addExpOperateCount();
+        }
         return ExpOperation.read(binName, Exp.build(exp), flags);
     }
 
@@ -126,7 +133,11 @@ public final class ExpressionOpHelper {
      * @param flags {@link com.aerospike.client.sdk.exp.ExpReadFlags} bitmask
      * @return Aerospike {@link Operation} for expression read
      */
-    public static Operation createReadOp(String binName, Expression exp, int flags) {
+    public static Operation createReadOp(String binName, Expression exp, int flags, Cluster cluster) {
+        // cluster is null in cases where the readOp is created for a side-loaded test.
+        if (cluster != null) {
+            cluster.addExpOperateCount();
+        }
         return ExpOperation.read(binName, exp, flags);
     }
 
@@ -144,6 +155,7 @@ public final class ExpressionOpHelper {
      * @return Aerospike {@link Operation} for expression write
      */
     public static Operation createWriteOp(String binName, String ael, int flags, Cluster cluster) {
+        cluster.addAelOperateCount();
         return ExpOperation.write(binName, AelMaterializer.expressionFromString(cluster, ael), flags);
     }
 
@@ -158,6 +170,7 @@ public final class ExpressionOpHelper {
      * @return Aerospike {@link Operation} for expression write
      */
     public static Operation createWriteOp(String binName, String ael, Object[] params, int flags, Cluster cluster) {
+        cluster.addAelOperateCount();
         return ExpOperation.write(binName, AelMaterializer.expressionFromString(cluster, ael, params), flags);
     }
 
@@ -193,6 +206,7 @@ public final class ExpressionOpHelper {
      * @return Aerospike {@link Operation} for expression write
      */
     public static Operation createWriteOp(String binName, PreparedAel ael, Object[] params, int flags, Cluster cluster) {
+        cluster.addAelOperateCount();
         return ExpOperation.write(binName, AelMaterializer.expressionFromPrepared(cluster, ael, params), flags);
     }
 
@@ -204,7 +218,8 @@ public final class ExpressionOpHelper {
      * @param flags {@link com.aerospike.client.sdk.exp.ExpWriteFlags} bitmask
      * @return Aerospike {@link Operation} for expression write
      */
-    public static Operation createWriteOp(String binName, Exp exp, int flags) {
+    public static Operation createWriteOp(String binName, Exp exp, int flags, Cluster cluster) {
+        cluster.addExpOperateCount();
         return ExpOperation.write(binName, Exp.build(exp), flags);
     }
 
@@ -216,7 +231,8 @@ public final class ExpressionOpHelper {
      * @param flags {@link com.aerospike.client.sdk.exp.ExpWriteFlags} bitmask
      * @return Aerospike {@link Operation} for expression write
      */
-    public static Operation createWriteOp(String binName, Expression exp, int flags) {
+    public static Operation createWriteOp(String binName, Expression exp, int flags, Cluster cluster) {
+        cluster.addExpOperateCount();
         return ExpOperation.write(binName, exp, flags);
     }
 
@@ -234,7 +250,8 @@ public final class ExpressionOpHelper {
      * @return {@code opBuilder} for chaining
      */
     public static <T extends AbstractOperationBuilder<T>> T addReadOp(T opBuilder, String binName, String ael, int flags) {
-        return opBuilder.addOp(createReadOp(binName, ael, flags, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(createReadOp(binName, ael, flags, cluster));
     }
 
     /**
@@ -247,7 +264,8 @@ public final class ExpressionOpHelper {
      * @return {@code opBuilder} for chaining
      */
     public static <T extends AbstractOperationBuilder<T>> T addWriteOp(T opBuilder, String binName, String ael, int flags) {
-        return opBuilder.addOp(createWriteOp(binName, ael, flags, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(createWriteOp(binName, ael, flags, cluster));
     }
 
     /**

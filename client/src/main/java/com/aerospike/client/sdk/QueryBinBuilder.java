@@ -388,7 +388,8 @@ public final class QueryBinBuilder<P> implements CdtOperationAcceptor<P> {
      * @param exp the Exp expression to evaluate
      */
     public P selectFrom(Exp exp) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT, cluster));
         return wrapResult();
     }
 
@@ -405,9 +406,10 @@ public final class QueryBinBuilder<P> implements CdtOperationAcceptor<P> {
      * @param options configure via {@code ignoreEvalFailure()}
      */
     public P selectFrom(Exp exp, Consumer<ExpressionReadOptions> options) {
+        Cluster cluster = queryBuilder.getSession().getCluster();
         ExpressionReadOptions opts = new ExpressionReadOptions();
         options.accept(opts);
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, opts.getFlags()));
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, opts.getFlags(), cluster));
         return wrapResult();
     }
 
@@ -421,7 +423,8 @@ public final class QueryBinBuilder<P> implements CdtOperationAcceptor<P> {
      * @return the parent query builder for continued chaining
      */
     public P selectFrom(Exp exp, ExpressionReadOptions options) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags()));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags(), cluster));
         return wrapResult();
     }
 
@@ -438,7 +441,8 @@ public final class QueryBinBuilder<P> implements CdtOperationAcceptor<P> {
      * @param exp the compiled expression to evaluate
      */
     public P selectFrom(Expression exp) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT, cluster));
         return wrapResult();
     }
 
@@ -455,9 +459,10 @@ public final class QueryBinBuilder<P> implements CdtOperationAcceptor<P> {
      * @param options configure via {@code ignoreEvalFailure()}
      */
     public P selectFrom(Expression exp, Consumer<ExpressionReadOptions> options) {
+        Cluster cluster = queryBuilder.getSession().getCluster();
         ExpressionReadOptions opts = new ExpressionReadOptions();
         options.accept(opts);
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, opts.getFlags()));
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, opts.getFlags(), cluster));
         return wrapResult();
     }
 
@@ -471,7 +476,8 @@ public final class QueryBinBuilder<P> implements CdtOperationAcceptor<P> {
      * @return the parent query builder for continued chaining
      */
     public P selectFrom(Expression exp, ExpressionReadOptions options) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags()));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags(), cluster));
         return wrapResult();
     }
 

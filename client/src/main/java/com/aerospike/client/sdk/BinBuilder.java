@@ -497,7 +497,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T selectFrom(Exp exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT, cluster));
     }
 
     /**
@@ -529,7 +530,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T selectFrom(Exp exp, ExpressionReadOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags(), cluster));
     }
 
     /**
@@ -546,7 +548,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T selectFrom(Expression exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT, cluster));
     }
 
     /**
@@ -578,7 +581,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T selectFrom(Expression exp, ExpressionReadOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags(), cluster));
     }
 
     // ----------------------------------------
@@ -601,7 +605,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @see #insertFrom(String, Consumer) to suppress failure if bin exists
      */
     public T insertFrom(String ael) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, ExpWriteFlags.CREATE_ONLY, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, ExpWriteFlags.CREATE_ONLY, cluster));
     }
 
     /**
@@ -637,7 +642,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(String ael, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, options.getFlags(), opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, options.getFlags(), cluster));
     }
 
     /**
@@ -723,7 +729,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(PreparedAel ael, Object... params) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, ExpWriteFlags.CREATE_ONLY, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, ExpWriteFlags.CREATE_ONLY, cluster));
     }
 
     /**
@@ -761,7 +768,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(PreparedAel ael, ExpressionWriteOptions options, Object... params) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, options.getFlags(), opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, options.getFlags(), cluster));
     }
 
     /**
@@ -779,7 +787,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(Exp exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.CREATE_ONLY));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.CREATE_ONLY, cluster));
     }
 
     /**
@@ -814,7 +823,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(Exp exp, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags(), cluster));
     }
 
     /**
@@ -832,7 +842,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(Expression exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.CREATE_ONLY));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.CREATE_ONLY, cluster));
     }
 
     /**
@@ -867,7 +878,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T insertFrom(Expression exp, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags(), cluster));
     }
 
     // ----------------------------------------
@@ -890,7 +902,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @see #updateFrom(String, Consumer) to suppress failure if bin is missing
      */
     public T updateFrom(String ael) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, ExpWriteFlags.UPDATE_ONLY, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, ExpWriteFlags.UPDATE_ONLY, cluster));
     }
 
     /**
@@ -926,7 +939,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(String ael, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, options.getFlags(), opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, options.getFlags(), cluster));
     }
 
     /**
@@ -1012,7 +1026,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(PreparedAel ael, Object... params) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, ExpWriteFlags.UPDATE_ONLY, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, ExpWriteFlags.UPDATE_ONLY, cluster));
     }
 
     /**
@@ -1050,7 +1065,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(PreparedAel ael, ExpressionWriteOptions options, Object... params) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, options.getFlags(), opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, options.getFlags(), cluster));
     }
 
     /**
@@ -1068,7 +1084,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(Exp exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.UPDATE_ONLY));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.UPDATE_ONLY, cluster));
     }
 
     /**
@@ -1103,7 +1120,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(Exp exp, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags(), cluster));
     }
 
     /**
@@ -1121,7 +1139,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(Expression exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.UPDATE_ONLY));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.UPDATE_ONLY, cluster));
     }
 
     /**
@@ -1156,7 +1175,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T updateFrom(Expression exp, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags(), cluster));
     }
 
     // ----------------------------------------
@@ -1179,7 +1199,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @see #upsertFrom(String, Consumer) for options like deleteIfNull()
      */
     public T upsertFrom(String ael) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, ExpWriteFlags.DEFAULT, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, ExpWriteFlags.DEFAULT, cluster));
     }
 
     /**
@@ -1214,7 +1235,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(String ael, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, options.getFlags(), opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, options.getFlags(), cluster));
     }
 
     /**
@@ -1298,7 +1320,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(PreparedAel ael, Object... params) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, ExpWriteFlags.DEFAULT, opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, ExpWriteFlags.DEFAULT, cluster));
     }
 
     /**
@@ -1334,7 +1357,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(PreparedAel ael, ExpressionWriteOptions options, Object... params) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, options.getFlags(), opBuilder.getSession().getCluster()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, ael, params, options.getFlags(), cluster));
     }
 
     /**
@@ -1352,7 +1376,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(Exp exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.DEFAULT));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.DEFAULT, cluster));
     }
 
     /**
@@ -1385,7 +1410,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(Exp exp, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags(), cluster));
     }
 
     /**
@@ -1403,7 +1429,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(Expression exp) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.DEFAULT));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, ExpWriteFlags.DEFAULT, cluster));
     }
 
     /**
@@ -1436,7 +1463,8 @@ public class BinBuilder<T extends AbstractOperationBuilder<T>> extends AbstractC
      * @return the parent operation builder for chaining
      */
     public T upsertFrom(Expression exp, ExpressionWriteOptions options) {
-        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags()));
+        Cluster cluster = opBuilder.getSession().getCluster();
+        return opBuilder.addOp(ExpressionOpHelper.createWriteOp(binName, exp, options.getFlags(), cluster));
     }
 
     // ==================================================================

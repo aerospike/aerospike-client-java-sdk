@@ -28,6 +28,7 @@ import com.aerospike.client.sdk.CdtReadActionInvertableBuilder;
 import com.aerospike.client.sdk.CdtReadContextBuilder;
 import com.aerospike.client.sdk.CdtReadContextInvertableBuilder;
 import com.aerospike.client.sdk.CdtReadOnlyBuilder;
+import com.aerospike.client.sdk.Cluster;
 import com.aerospike.client.sdk.ExpressionOpHelper;
 import com.aerospike.client.sdk.ExpressionReadOptions;
 import com.aerospike.client.sdk.Operation;
@@ -273,7 +274,8 @@ public class QueryBuilderBinBuilder implements CdtOperationAcceptor<QueryBuilder
 
     /** Create a read expression from an Exp. */
     public QueryBuilder selectFrom(Exp exp) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT, cluster));
         return queryBuilder;
     }
 
@@ -294,13 +296,15 @@ public class QueryBuilderBinBuilder implements CdtOperationAcceptor<QueryBuilder
      * @return the parent query builder for continued chaining
      */
     public QueryBuilder selectFrom(Exp exp, ExpressionReadOptions options) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags()));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags(), cluster));
         return queryBuilder;
     }
 
     /** Create a read expression from an Expression. */
     public QueryBuilder selectFrom(Expression exp) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, ExpReadFlags.DEFAULT, cluster));
         return queryBuilder;
     }
 
@@ -321,7 +325,8 @@ public class QueryBuilderBinBuilder implements CdtOperationAcceptor<QueryBuilder
      * @return the parent query builder for continued chaining
      */
     public QueryBuilder selectFrom(Expression exp, ExpressionReadOptions options) {
-        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags()));
+        Cluster cluster = queryBuilder.getSession().getCluster();
+        queryBuilder.addOperation(ExpressionOpHelper.createReadOp(binName, exp, options.getFlags(), cluster));
         return queryBuilder;
     }
 

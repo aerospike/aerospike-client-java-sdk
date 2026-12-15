@@ -793,7 +793,7 @@ public class CdtGetOrRemoveBuilder<T extends AbstractOperationBuilder<T>> extend
         CTX[] ctx = params.finishContextPathForPathExpression();
         Exp inner = CdtExp.selectByPath(resultType, selectFlags, typedBinExp(binValueType), ctx);
         Expression expression = Exp.build(inner);
-        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, expression, readFlags));
+        return opBuilder.addOp(ExpressionOpHelper.createReadOp(binName, expression, readFlags, null));
     }
 
     /**

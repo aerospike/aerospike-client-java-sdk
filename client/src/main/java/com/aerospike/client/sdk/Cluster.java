@@ -114,6 +114,8 @@ public class Cluster implements Closeable {
     private final LongAdder backgroundCount;  // feature.api.background
     private final LongAdder aelFilterCount;   // feature.filter.ael
     private final LongAdder expFilterCount;   // feature.filter.exp
+    private final LongAdder aelOperateCount;  // feature.operate.ael
+    private final LongAdder expOperateCount;  // feature.operate.exp
     private final LongAdder transactionCount; // feature.transaction
     private final LongAdder retryCount;
     private final LongAdder connOpenFailures;     // cluster.validation.connection.open.failure
@@ -165,6 +167,8 @@ public class Cluster implements Closeable {
         backgroundCount = new LongAdder();
         aelFilterCount = new LongAdder();
         expFilterCount = new LongAdder();
+        aelOperateCount = new LongAdder();
+        expOperateCount = new LongAdder();
         transactionCount = new LongAdder();
         retryCount = new LongAdder();
         connOpenFailures = new LongAdder();
@@ -1439,6 +1443,38 @@ public class Cluster implements Closeable {
     }
 
     /**
+     * Increment AEL operate usage count when usage metrics are enabled. For internal use only.
+     */
+    public final void addAelOperateCount() {
+        if (metricsUsageEnabled) {
+            aelOperateCount.increment();
+        }
+    }
+
+    /**
+     * Return AEL operate usage count. The value is cumulative and not reset per metrics interval.
+     */
+    public final long getAelOperateCount() {
+        return aelOperateCount.sum();
+    }
+
+    /**
+     * Increment Exp operate usage count when usage metrics are enabled. For internal use only.
+     */
+    public final void addExpOperateCount() {
+        if (metricsUsageEnabled) {
+            expOperateCount.increment();
+        }
+    }
+
+    /**
+     * Return Exp operate usage count. The value is cumulative and not reset per metrics interval.
+     */
+    public final long getExpOperateCount() {
+        return expOperateCount.sum();
+    }
+
+    /**
      * Increment transaction count when usage metrics are enabled. For internal use only.
      */
     public final void addTransactionCount() {
@@ -1873,6 +1909,10 @@ public class Cluster implements Closeable {
 
     public List<NodeMetricsSnapshot> getNodesDeparted() {
         return nodesDeparted;
+    }
+
+    public boolean isMetricsUsageEnabled() {
+        return metricsUsageEnabled;
     }
 
     /**

@@ -122,8 +122,8 @@ public final class MetricsWriter implements IMetricsExporter {
 		// Must use separate StringBuilder instance to avoid conflicting with metrics detail write.
 		sb.setLength(0);
 		sb.append(now.format(TimestampFormat));
-		sb.append(" header(6)");
-		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,cluster_latencies[],nodes[]]");
+		sb.append(" header(7)");
+		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,cluster_latencies[],nodes[]]");
 		sb.append(" labels[name,value]");
 		sb.append(" nodes[name,address,port,connection_open_failure,connection_tls_handshake_failure,connection_auth_failure,conns_in_use,conns_in_pool,conns_opened,conns_closed,conn_latency[],namespaces[]]");
 		sb.append(" namespaces[name,errors,client_timeouts,server_timeouts,key_busy,record_too_big,device_overload,bytes_in,bytes_out,latency[]]");
@@ -177,27 +177,31 @@ public final class MetricsWriter implements IMetricsExporter {
         UsageMetricsSnapshot usage = ms.usage;
 
         sb.append(',');
-        sb.append(usage.blocking);
+        sb.append(usage.blocking); // feature.api.blocking
         sb.append(',');
-        sb.append(usage.deferred);
+        sb.append(usage.deferred); // feature.api.deferred
         sb.append(',');
-        sb.append(usage.background);
+        sb.append(usage.background); // feature.api.background
         sb.append(',');
-        sb.append(usage.shapePoint);
+        sb.append(usage.shapePoint); // feature.shape.point
         sb.append(',');
-        sb.append(usage.shapeBatch);
+        sb.append(usage.shapeBatch); // feature.shape.batch
         sb.append(',');
-        sb.append(usage.shapeQuery);
+        sb.append(usage.shapeQuery); // feature.shape.query
         sb.append(',');
-        sb.append(usage.objectMappingRead);
+        sb.append(usage.objectMappingRead); // feature.object_mapping.read
         sb.append(',');
-        sb.append(usage.objectMappingWrite);
+        sb.append(usage.objectMappingWrite); // feature.object_mapping.write
         sb.append(',');
-        sb.append(usage.filterAel);
+        sb.append(usage.filterAel); // feature.filter.ael
         sb.append(',');
-        sb.append(usage.filterExp);
+        sb.append(usage.filterExp); // feature.filter.exp
         sb.append(',');
-        sb.append(usage.transaction);
+        sb.append(usage.operateAel); // feature.operate.ael
+        sb.append(',');
+        sb.append(usage.operateExp); // feature.operate.exp
+        sb.append(',');
+        sb.append(usage.transaction); // feature.transaction
 
         sb.append(',');
 		sb.append(ms.commandRetries);

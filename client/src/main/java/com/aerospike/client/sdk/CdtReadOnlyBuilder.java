@@ -1297,7 +1297,7 @@ public class CdtReadOnlyBuilder<T> implements CdtReadContextBuilder<T>,
         CTX[] ctx = params.finishContextPathForPathExpression();
         Exp inner = CdtExp.selectByPath(resultType, selectFlags, typedBinExpForRead(binValueType), ctx);
         Expression expression = Exp.build(inner);
-        return addOpAndReturn(ExpressionOpHelper.createReadOp(binName, expression, readFlags));
+        return addOpAndReturn(ExpressionOpHelper.createReadOp(binName, expression, readFlags, null));
     }
 
     /**

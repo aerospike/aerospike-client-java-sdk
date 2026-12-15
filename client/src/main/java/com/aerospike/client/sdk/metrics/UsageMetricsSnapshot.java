@@ -32,6 +32,8 @@ public final class UsageMetricsSnapshot {
     public final long objectMappingWrite;
     public final long filterAel;
     public final long filterExp;
+    public final long operateAel;
+    public final long operateExp;
     public final long transaction;
 
 	public UsageMetricsSnapshot(Cluster cluster) {
@@ -45,6 +47,8 @@ public final class UsageMetricsSnapshot {
         this.objectMappingWrite = cluster.getObjectMapperWriteCount();
         this.filterAel = cluster.getAelFilterCount();
         this.filterExp = cluster.getExpFilterCount();
+        this.operateAel = cluster.getAelOperateCount();
+        this.operateExp = cluster.getExpOperateCount();
         this.transaction = cluster.getTransactionCount();
 	}
 
@@ -61,6 +65,8 @@ public final class UsageMetricsSnapshot {
             + ", objectMappingWrite=" + objectMappingWrite
             + ", filterAel=" + filterAel
             + ", filterExp=" + filterExp
+            + ", operateAel=" + operateAel
+            + ", operateExp=" + operateExp
             + ", transaction=" + transaction
             + '}';
     }
