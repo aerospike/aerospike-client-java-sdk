@@ -1409,6 +1409,10 @@ public class Node implements Closeable {
         }
     }
 
+    public final int getErrorRate() {
+        return errorRateCount.get();
+    }
+
     /**
      * Increment connection open failure count. If the error is retryable, multiple errors per
      * transaction may occur. For internal use only.

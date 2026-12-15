@@ -30,6 +30,7 @@ public final class NodeMetricsSnapshot {
     public final String nodeName;
     public final String nodeAddress;
     public final int nodePort;
+    public final int errorRate;
     public final long connectionOpenFailure;
     public final long connectionTlsHandshakeFailure;
     public final long connectionAuthFailure;
@@ -41,6 +42,7 @@ public final class NodeMetricsSnapshot {
 		this.nodeName = node.getName();
 		this.nodeAddress = node.getAddress().getAddress().toString();
 		this.nodePort = node.getAddress().getPort();
+		this.errorRate = node.getErrorRate();
         this.connectionOpenFailure = node.getConnOpenFailure();
         this.connectionTlsHandshakeFailure = node.getTlsHandshakeFailures();
         this.connectionAuthFailure = node.getConnAuthFailure();
@@ -69,6 +71,7 @@ public final class NodeMetricsSnapshot {
             + "nodeName=" + nodeName
             + ", nodeAddress=" + nodeAddress
             + ", nodePort=" + nodePort
+            + ", errorRate=" + errorRate
             + ", connectionOpenFailure=" + connectionOpenFailure
             + ", connectionTlsHandshakeFailures=" + connectionTlsHandshakeFailure
             + ", connectionAuthFailure=" + connectionAuthFailure
