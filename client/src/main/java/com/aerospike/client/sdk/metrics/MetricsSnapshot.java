@@ -48,7 +48,6 @@ public final class MetricsSnapshot {
     public final long validationOpenFailure;
     public final long validationTlsHandshakeFailure;
     public final long validationAuthFailure;
-    public final long connectionCloseErrors;
     public final double cpuPercent;
     public final long memoryBytes;
     public final boolean metricsEnabled;
@@ -97,7 +96,6 @@ public final class MetricsSnapshot {
         this.validationOpenFailure = cluster.getConnOpenFailure();
         this.validationAuthFailure = cluster.getConnAuthFailure();
         this.validationTlsHandshakeFailure = cluster.getTlsHandshakeFailures();
-        this.connectionCloseErrors = cluster.getConnCloseErrors();
         this.cpuPercent = Util.getProcessCpuLoad();
         this.memoryBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
         this.metricsEnabled = settings.getEnabled();
@@ -164,7 +162,6 @@ public final class MetricsSnapshot {
             + ", connectionOpenFailure=" + validationOpenFailure
             + ", connectionTlsHandshakeFailure=" + validationTlsHandshakeFailure
             + ", connectionAuthFailure=" + validationAuthFailure
-            + ", connectionCloseErrors=" + connectionCloseErrors
             + ", cpuPercent=" + cpuPercent
             + ", memoryBytes=" + memoryBytes
             + ", metricsEnabled=" + metricsEnabled

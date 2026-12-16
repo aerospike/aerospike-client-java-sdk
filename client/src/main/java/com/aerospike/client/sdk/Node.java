@@ -89,7 +89,8 @@ public class Node implements Closeable {
     private final LongAdder connAuthFailures;
     private final LongAdder tlsHandshakeFailures;
     private final LongAdder poolExhausted;
-    private final LongAdder connCloseErrors;
+    private final LongAdder connsClosedError;
+    private final LongAdder connsClosedIdle;
     protected int maxErrorRate;
     protected int connectionIter;
     private int peersGeneration;
@@ -133,7 +134,8 @@ public class Node implements Closeable {
         this.connAuthFailures = new LongAdder();
         this.tlsHandshakeFailures = new LongAdder();
         this.poolExhausted = new LongAdder();
-        this.connCloseErrors = new LongAdder();
+        this.connsClosedError = new LongAdder();
+        this.connsClosedIdle = new LongAdder();
         this.maxErrorRate = def.maxErrorRate;
         this.peersGeneration = -1;
         this.partitionGeneration = -1;
@@ -1343,6 +1345,7 @@ public class Node implements Closeable {
      */
     public final void closeConnectionOnError(Connection conn) {
         connsClosed.getAndIncrement();
+        addConnsClosedError();
         incrErrorRate();
         conn.close();
     }
@@ -1352,6 +1355,7 @@ public class Node implements Closeable {
      */
     public final void closeIdleConnection(Connection conn) {
         connsClosed.getAndIncrement();
+        addConnsClosedIdle();
         conn.close();
     }
 
@@ -1490,17 +1494,33 @@ public class Node implements Closeable {
     /**
      * Increment connection close error count. For internal use only.
      */
-    public void addConnCloseErrors() {
+    public void addConnsClosedError() {
         if (cluster.isMetricsOperationalEnabled()) {
-            connCloseErrors.increment();
+            connsClosedError.increment();
         }
     }
 
     /**
      * Return connection close error count. The value is cumulative and not reset per metrics interval.
      */
-    public long getConnCloseErrors() {
-        return connCloseErrors.sum();
+    public long getConnsClosedError() {
+        return connsClosedError.sum();
+    }
+
+    /**
+     * Increment idle connections closed count. For internal use only.
+     */
+    public void addConnsClosedIdle() {
+        if (cluster.isMetricsOperationalEnabled()) {
+            connsClosedIdle.increment();
+        }
+    }
+
+    /**
+     * Return idle connections closed count. The value is cumulative and not reset per metrics interval.
+     */
+    public long getConnsClosedIdle() {
+        return connsClosedIdle.sum();
     }
 
     /**
