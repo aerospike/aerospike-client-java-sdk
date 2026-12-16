@@ -91,6 +91,7 @@ public class Node implements Closeable {
     private final LongAdder poolExhausted;
     private final LongAdder connsClosedError;
     private final LongAdder connsClosedIdle;
+    private final LongAdder connsClosedPoolShrink;
     protected int maxErrorRate;
     protected int connectionIter;
     private int peersGeneration;
@@ -136,6 +137,7 @@ public class Node implements Closeable {
         this.poolExhausted = new LongAdder();
         this.connsClosedError = new LongAdder();
         this.connsClosedIdle = new LongAdder();
+        this.connsClosedPoolShrink = new LongAdder();
         this.maxErrorRate = def.maxErrorRate;
         this.peersGeneration = -1;
         this.partitionGeneration = -1;
@@ -1360,6 +1362,15 @@ public class Node implements Closeable {
     }
 
     /**
+     * Close connection in order to shrink the pool.
+     */
+    public final void closeShrinkConnection(Connection conn) {
+        connsClosed.getAndIncrement();
+        addConnsClosedPoolShrink();
+        conn.close();
+    }
+
+    /**
      * Return if this node has the same rack as the client for the
      * given namespace.
      */
@@ -1521,6 +1532,22 @@ public class Node implements Closeable {
      */
     public long getConnsClosedIdle() {
         return connsClosedIdle.sum();
+    }
+
+    /**
+     * Increment connections closed by pool shrink count. For internal use only.
+     */
+    public void addConnsClosedPoolShrink() {
+        if (cluster.isMetricsOperationalEnabled()) {
+            connsClosedPoolShrink.increment();
+        }
+    }
+
+    /**
+     * Return connections closed by pool shrink count. The value is cumulative and not reset per metrics interval.
+     */
+    public long getConnsClosedPoolShrink() {
+        return connsClosedPoolShrink.sum();
     }
 
     /**

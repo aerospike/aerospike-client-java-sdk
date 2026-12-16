@@ -82,7 +82,7 @@ public final class Pool {
                         break;
                     }
 
-                    closeIdle(conn);
+                    closeShrink(conn);
                 }
             }
             this.maxSize = maxSize;
@@ -177,6 +177,14 @@ public final class Pool {
     public void closeIdle(Connection conn) {
         total.getAndDecrement();
         node.closeIdleConnection(conn);
+    }
+
+    /**
+     * Close a connection in order to shrink the pool.
+     */
+    public void closeShrink(Connection conn) {
+        total.getAndDecrement();
+        node.closeShrinkConnection(conn);
     }
 
     /**
