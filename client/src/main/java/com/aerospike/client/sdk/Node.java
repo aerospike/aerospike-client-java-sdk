@@ -88,6 +88,7 @@ public class Node implements Closeable {
     private final LongAdder connOpenFailures;
     private final LongAdder connAuthFailures;
     private final LongAdder tlsHandshakeFailures;
+    private final LongAdder poolExhausted;
     protected int maxErrorRate;
     protected int connectionIter;
     private int peersGeneration;
@@ -130,6 +131,7 @@ public class Node implements Closeable {
         this.connOpenFailures = new LongAdder();
         this.connAuthFailures = new LongAdder();
         this.tlsHandshakeFailures = new LongAdder();
+        this.poolExhausted = new LongAdder();
         this.maxErrorRate = def.maxErrorRate;
         this.peersGeneration = -1;
         this.partitionGeneration = -1;
@@ -1162,6 +1164,8 @@ public class Node implements Closeable {
             else if (pool.incrTotal() < pool.getMaxSize()) {
                 // Socket not found and queue has available slot.
                 // Create new connection.
+                addPoolExhausted();
+
                 long startTime;
                 int timeout;
 
@@ -1249,6 +1253,7 @@ public class Node implements Closeable {
             else {
                 // Socket not found and queue is full.  Try another queue.
                 pool.decrTotal();
+                addPoolExhausted();
 
                 if (backward) {
                     if (queueIndex > 0) {
@@ -1462,6 +1467,22 @@ public class Node implements Closeable {
      */
     public long getTlsHandshakeFailures() {
         return tlsHandshakeFailures.sum();
+    }
+
+    /**
+     * Increment connection pool exhausted count. For internal use only.
+     */
+    public void addPoolExhausted() {
+        if (cluster.isMetricsOperationalEnabled()) {
+            poolExhausted.increment();
+        }
+    }
+
+    /**
+     * Return connection pool exhausted count. The value is cumulative and not reset per metrics interval.
+     */
+    public long getPoolExhausted() {
+        return poolExhausted.sum();
     }
 
     /**
