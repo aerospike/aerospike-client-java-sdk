@@ -92,6 +92,7 @@ public class Node implements Closeable {
     private final LongAdder connsClosedError;
     private final LongAdder connsClosedIdle;
     private final LongAdder connsClosedPoolShrink;
+    private final LongAdder connsClosedNodeRemoved;
     protected int maxErrorRate;
     protected int connectionIter;
     private int peersGeneration;
@@ -138,6 +139,7 @@ public class Node implements Closeable {
         this.connsClosedError = new LongAdder();
         this.connsClosedIdle = new LongAdder();
         this.connsClosedPoolShrink = new LongAdder();
+        this.connsClosedNodeRemoved = new LongAdder();
         this.maxErrorRate = def.maxErrorRate;
         this.peersGeneration = -1;
         this.partitionGeneration = -1;
@@ -1551,6 +1553,22 @@ public class Node implements Closeable {
     }
 
     /**
+     * Increment connections closed by pool shrink count. For internal use only.
+     */
+    public void addConnsClosedNodeRemoved() {
+        if (cluster.isMetricsOperationalEnabled()) {
+            connsClosedNodeRemoved.increment();
+        }
+    }
+
+    /**
+     * Return connections closed by node removal count. The value is cumulative and not reset per metrics interval.
+     */
+    public long getConnsClosedNodeRemoved() {
+        return connsClosedNodeRemoved.sum();
+    }
+
+    /**
      * Increment transaction error count. If the error is retryable, multiple errors per
      * transaction may occur. For internal use only.
      */
@@ -1843,6 +1861,7 @@ public class Node implements Closeable {
         for (Pool pool : connectionPools) {
             while ((conn = pool.poll()) != null) {
                 conn.close();
+                addConnsClosedNodeRemoved();
             }
         }
     }

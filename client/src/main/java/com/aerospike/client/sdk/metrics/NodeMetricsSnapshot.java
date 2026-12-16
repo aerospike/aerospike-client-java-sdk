@@ -37,6 +37,7 @@ public final class NodeMetricsSnapshot {
     public final long connectionClosedError;
     public final long connectionClosedIdle;
     public final long connectionClosedPoolShrink;
+    public final long connectionClosedNodeRemoved;
     public final long poolExhausted;
     public final LatencySnapshot connLatency; // can be null
     public final ConnectionMetricsSnapshot connections;
@@ -53,6 +54,7 @@ public final class NodeMetricsSnapshot {
         this.connectionClosedError = node.getConnsClosedError();
         this.connectionClosedIdle = node.getConnsClosedIdle();
         this.connectionClosedPoolShrink = node.getConnsClosedPoolShrink();
+        this.connectionClosedNodeRemoved = node.getConnsClosedNodeRemoved();
         this.poolExhausted = node.getPoolExhausted();
         this.connections = new ConnectionMetricsSnapshot(node);
 
@@ -86,6 +88,7 @@ public final class NodeMetricsSnapshot {
             + ", connectionClosedError=" + connectionClosedError
             + ", connectionClosedIdle=" + connectionClosedIdle
             + ", connectionClosedPoolShrink=" + connectionClosedPoolShrink
+            + ", connectionClosedNodeRemoved=" + connectionClosedNodeRemoved
             + ", poolExhausted=" + poolExhausted
             + ", connections=" + connections
             + ", namespaces=" + Arrays.toString(namespaces)
