@@ -121,6 +121,7 @@ public class Cluster implements Closeable {
     private final LongAdder connOpenFailures;     // cluster.validation.connection.open.failure
     private final LongAdder connAuthFailures;     // cluster.validation.connection.auth.failure
     private final LongAdder tlsHandshakeFailures; // cluster.validation.connection.tls.handshake.failure
+    private final LongAdder connCloseErrors;      // connection.closed.error
     private final AtomicInteger nodeIndex;
     private final AtomicInteger replicaIndex;
     private final AtomicBoolean closed;
@@ -174,6 +175,7 @@ public class Cluster implements Closeable {
         connOpenFailures = new LongAdder();
         connAuthFailures = new LongAdder();
         tlsHandshakeFailures = new LongAdder();
+        connCloseErrors = new LongAdder();
         nodeIndex = new AtomicInteger();
         replicaIndex = new AtomicInteger();
         closed = new AtomicBoolean();
@@ -1342,6 +1344,24 @@ public class Cluster implements Closeable {
      */
     public long getTlsHandshakeFailures() {
         return tlsHandshakeFailures.sum();
+    }
+
+    /**
+     * Increment connection close error count for connections without an assigned node.
+     * For internal use only.
+     */
+    public void addConnCloseErrors() {
+        if (metricsOperationalEnabled) {
+            connCloseErrors.increment();
+        }
+    }
+
+    /**
+     * Return connection close error count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getConnCloseErrors() {
+        return connCloseErrors.sum();
     }
 
     /**

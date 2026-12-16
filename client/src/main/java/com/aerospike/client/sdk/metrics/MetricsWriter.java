@@ -123,9 +123,9 @@ public final class MetricsWriter implements IMetricsExporter {
 		sb.setLength(0);
 		sb.append(now.format(TimestampFormat));
 		sb.append(" header(7)");
-		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,nodes_active,cluster_latencies[],nodes[]]");
+		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,connection_closed_error,nodes_active,cluster_latencies[],nodes[]]");
 		sb.append(" labels[name,value]");
-		sb.append(" nodes[name,address,port,error_rate,connection_open_failure,connection_tls_handshake_failure,connection_auth_failure,pool_exhausted,conns_in_use,conns_in_pool,conns_opened,conns_closed,conn_latency[],namespaces[]]");
+		sb.append(" nodes[name,address,port,error_rate,connection_open_failure,connection_tls_handshake_failure,connection_auth_failure,connection_closed_error,pool_exhausted,conns_in_use,conns_in_pool,conns_opened,conns_closed,conn_latency[],namespaces[]]");
 		sb.append(" namespaces[name,errors,client_timeouts,server_timeouts,key_busy,record_too_big,device_overload,bytes_in,bytes_out,latency[]]");
 		sb.append(" latency(");
         sb.append(latencyUnit);
@@ -212,6 +212,8 @@ public final class MetricsWriter implements IMetricsExporter {
         sb.append(',');
         sb.append(ms.validationAuthFailure);
         sb.append(',');
+        sb.append(ms.connectionCloseErrors); // connection.closed.error
+        sb.append(',');
         sb.append(ms.nodes.length); // cluster.nodes.active
         sb.append(',');
         writeLatencies(ms.clusterLatencies);
@@ -254,6 +256,8 @@ public final class MetricsWriter implements IMetricsExporter {
         sb.append(node.connectionTlsHandshakeFailure); // connection.tls.handshake.failure
         sb.append(',');
         sb.append(node.connectionAuthFailure); // connection.auth.failure
+        sb.append(',');
+        sb.append(node.connectionCloseErrors); // connection.closed.error
         sb.append(',');
         sb.append(node.poolExhausted); // node.connections.pool.exhausted
 

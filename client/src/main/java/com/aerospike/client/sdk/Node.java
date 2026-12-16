@@ -89,6 +89,7 @@ public class Node implements Closeable {
     private final LongAdder connAuthFailures;
     private final LongAdder tlsHandshakeFailures;
     private final LongAdder poolExhausted;
+    private final LongAdder connCloseErrors;
     protected int maxErrorRate;
     protected int connectionIter;
     private int peersGeneration;
@@ -132,6 +133,7 @@ public class Node implements Closeable {
         this.connAuthFailures = new LongAdder();
         this.tlsHandshakeFailures = new LongAdder();
         this.poolExhausted = new LongAdder();
+        this.connCloseErrors = new LongAdder();
         this.maxErrorRate = def.maxErrorRate;
         this.peersGeneration = -1;
         this.partitionGeneration = -1;
@@ -1483,6 +1485,22 @@ public class Node implements Closeable {
      */
     public long getPoolExhausted() {
         return poolExhausted.sum();
+    }
+
+    /**
+     * Increment connection close error count. For internal use only.
+     */
+    public void addConnCloseErrors() {
+        if (cluster.isMetricsOperationalEnabled()) {
+            connCloseErrors.increment();
+        }
+    }
+
+    /**
+     * Return connection close error count. The value is cumulative and not reset per metrics interval.
+     */
+    public long getConnCloseErrors() {
+        return connCloseErrors.sum();
     }
 
     /**

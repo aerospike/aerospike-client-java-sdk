@@ -79,6 +79,8 @@ public final class Connection implements Closeable {
     private final InputStream in;
     private final OutputStream out;
     private final Pool pool;
+    private final Node node;
+    private final Cluster cluster;
     private volatile long lastUsed;
     private long deadline;
     private boolean pooled;
@@ -104,6 +106,8 @@ public final class Connection implements Closeable {
         InetSocketAddress address, int timeoutMillis, Cluster cluster, Node node, Pool pool
     ) throws AerospikeException.Connection {
         this.pool = pool;
+        this.node = node;
+        this.cluster = cluster;
 
         try {
             socket = new Socket();
@@ -169,6 +173,8 @@ public final class Connection implements Closeable {
         Cluster cluster, Node node, Pool pool
     ) throws AerospikeException.Connection {
         this.pool = pool;
+        this.node = node;
+        this.cluster = cluster;
 
         boolean inHandshake = false;
 
@@ -243,6 +249,8 @@ public final class Connection implements Closeable {
         SocketChannel channel, int timeoutMillis, Cluster cluster
     ) throws AerospikeException.Connection {
         this.pool = null;
+        this.node = null;
+        this.cluster = cluster;
 
         try {
             socket = channel.socket();
@@ -281,6 +289,8 @@ public final class Connection implements Closeable {
         Cluster cluster
     ) throws AerospikeException.Connection {
         this.pool = null;
+        this.node = null;
+        this.cluster = cluster;
 
         boolean inHandshake = false;
 
@@ -856,6 +866,13 @@ public final class Connection implements Closeable {
         catch (Throwable e) {
             if (log.isErrorEnabled()) {
                 log.error("Error closing socket: " + Util.getErrorMessage(e));
+            }
+
+            if (node != null) {
+                node.addConnCloseErrors();
+            }
+            else if (cluster != null) {
+                cluster.addConnCloseErrors();
             }
         }
     }
