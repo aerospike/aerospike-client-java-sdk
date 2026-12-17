@@ -789,6 +789,8 @@ class OperationSpecExecutor {
             failOnFilteredOut, settings, durableDeleteDefault, spec.getDurableDelete(),
             latenycEnabled);
 
+        cluster.addUdfCount();
+
         UdfExecutor exec = new UdfExecutor(cluster, cmd);
         exec.execute();
 

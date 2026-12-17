@@ -45,6 +45,11 @@ public final class MetricsSnapshot {
     public final int invalidNodeCount;
     public final long commandCount;
     public final long commandRetries;
+    public final long udfCount;
+    public final long queryUdfCount;
+    public final long queryOperateCount;
+    public final long indexUsageCount;
+    public final long truncateCount;
     public final long validationOpenFailure;
     public final long validationTlsHandshakeFailure;
     public final long validationAuthFailure;
@@ -94,6 +99,11 @@ public final class MetricsSnapshot {
         this.invalidNodeCount = cluster.getInvalidNodeCount();
         this.commandCount = cluster.getCommandCount();
         this.commandRetries = cluster.getRetryCount();
+        this.udfCount = cluster.getUdfCount();
+        this.queryUdfCount = cluster.getQueryUdfCount();
+        this.queryOperateCount = cluster.getQueryOperateCount();
+        this.indexUsageCount = cluster.getIndexUsageCount();
+        this.truncateCount = cluster.getTruncateCount();
         this.validationOpenFailure = cluster.getConnOpenFailure();
         this.validationAuthFailure = cluster.getConnAuthFailure();
         this.validationTlsHandshakeFailure = cluster.getTlsHandshakeFailures();
@@ -161,6 +171,11 @@ public final class MetricsSnapshot {
             + ", invalidNodeCount=" + invalidNodeCount
             + ", commandCount=" + commandCount
             + ", commandRetries=" + commandRetries
+            + ", udfCount=" + udfCount
+            + ", queryUdfCount=" + queryUdfCount
+            + ", queryOperateCount=" + queryOperateCount
+            + ", indexUsageCount=" + indexUsageCount
+            + ", truncateCount=" + truncateCount
             + ", connectionOpenFailure=" + validationOpenFailure
             + ", connectionTlsHandshakeFailure=" + validationTlsHandshakeFailure
             + ", connectionAuthFailure=" + validationAuthFailure

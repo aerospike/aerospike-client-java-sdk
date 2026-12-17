@@ -351,6 +351,8 @@ public class BackgroundOperationBuilder extends AbstractOperationBuilder<Backgro
             }
         }
 
+        cluster.addQueryOperateCount();
+
         return new BackgroundQueryCommand(cluster, dataset, taskId, opType,
             ops, getExpirationAsInt(), filter, filterExp, settings, recordsPerSecond,
             durableDeleteDefault, latencyEnabled);

@@ -292,6 +292,8 @@ public class BackgroundUdfBuilder extends AbstractSessionOperationBuilder<Backgr
             }
         }
 
+        cluster.addQueryUdfCount();
+
         int ttl = getExpirationAsInt();
         long taskId = ThreadLocalRandom.current().nextLong();
 

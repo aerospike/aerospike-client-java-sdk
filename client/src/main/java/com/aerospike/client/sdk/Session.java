@@ -208,6 +208,8 @@ public class Session {
             sb.append(beforeLastUpdate.getTimeInMillis() * 1000000L);
         }
 
+        cluster.addTruncateCount();
+
         Node node = cluster.getRandomNode();
 
         String response = Info.request(node, sb.toString());
@@ -1979,6 +1981,8 @@ public class Session {
         Node node = cluster.getRandomNode();
         String command = buildCreateIndexInfoCommand(node, set.getNamespace(), set.getSet(), indexName, binName, indexType, indexCollectionType, ctx, null);
 
+        cluster.addIndexUsageCount();
+
         // Send index command to one node. That node will distribute the command to other nodes.
         String response = sendInfoCommand(node, command);
 
@@ -2086,6 +2090,8 @@ public class Session {
     ) {
         Node node = this.cluster.getRandomNode();
         String command = buildCreateIndexInfoCommand(node, set.getNamespace(), set.getSet(), indexName, null, indexType, indexCollectionType, null, exp);
+
+        cluster.addIndexUsageCount();
 
         // Send index command to one node. That node will distribute the command to other nodes.
         String response = sendInfoCommand(node, command);
@@ -2199,6 +2205,8 @@ public class Session {
     public final IndexTask dropIndex(DataSet set, String indexName) {
         Node node = this.cluster.getRandomNode();
         String command = buildDropIndexInfoCommand(node, set.getNamespace(), set.getSet(), indexName);
+
+        cluster.addIndexUsageCount();
 
         // Send index command to one node. That node will distribute the command to other nodes.
         String response = sendInfoCommand(node, command);

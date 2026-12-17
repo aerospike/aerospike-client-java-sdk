@@ -117,12 +117,17 @@ public class Cluster implements Closeable {
     private final LongAdder aelOperateCount;  // feature.operate.ael
     private final LongAdder expOperateCount;  // feature.operate.exp
     private final LongAdder transactionCount; // feature.transaction
+    private final LongAdder paginationCount;  // feature.query.partition_filter
+    private final LongAdder udfCount;         // feature.udf.record
+    private final LongAdder queryUdfCount;    // feature.background.udf
+    private final LongAdder queryOperateCount;// feature.background.operate
+    private final LongAdder indexUsageCount;  // feature.admin.index
+    private final LongAdder truncateCount;    // feature.admin.truncate
     private final LongAdder retryCount;
     private final LongAdder connOpenFailures;     // cluster.validation.connection.open.failure
     private final LongAdder connAuthFailures;     // cluster.validation.connection.auth.failure
     private final LongAdder tlsHandshakeFailures; // cluster.validation.connection.tls.handshake.failure
     private final LongAdder batchPartialFailures; // batch.partial_failure
-    private final LongAdder paginationCount;      // feature.query.partition_filter
     private final AtomicInteger nodeIndex;
     private final AtomicInteger replicaIndex;
     private final AtomicBoolean closed;
@@ -178,6 +183,11 @@ public class Cluster implements Closeable {
         tlsHandshakeFailures = new LongAdder();
         batchPartialFailures = new LongAdder();
         paginationCount = new LongAdder();
+        udfCount = new LongAdder();
+        queryUdfCount = new LongAdder();
+        queryOperateCount = new LongAdder();
+        indexUsageCount = new LongAdder();
+        truncateCount = new LongAdder();
         nodeIndex = new AtomicInteger();
         replicaIndex = new AtomicInteger();
         closed = new AtomicBoolean();
@@ -1382,6 +1392,96 @@ public class Cluster implements Closeable {
      */
     public long getPaginationCount() {
         return paginationCount.sum();
+    }
+
+    /**
+     * Increment single record UDF command count.
+     * For internal use only.
+     */
+    public void addUdfCount() {
+        if (metricsUsageEnabled) {
+            udfCount.increment();
+        }
+    }
+
+    /**
+     * Return single record UDF command count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getUdfCount() {
+        return udfCount.sum();
+    }
+
+    /**
+     * Increment background query with UDF count.
+     * For internal use only.
+     */
+    public void addQueryUdfCount() {
+        if (metricsUsageEnabled) {
+            queryUdfCount.increment();
+        }
+    }
+
+    /**
+     * Return background query with UDF count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getQueryUdfCount() {
+        return queryUdfCount.sum();
+    }
+
+    /**
+     * Increment background query with operations count.
+     * For internal use only.
+     */
+    public void addQueryOperateCount() {
+        if (metricsUsageEnabled) {
+            queryOperateCount.increment();
+        }
+    }
+
+    /**
+     * Return background query with operations count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getQueryOperateCount() {
+        return queryOperateCount.sum();
+    }
+
+    /**
+     * Increment create or drop index usage count.
+     * For internal use only.
+     */
+    public void addIndexUsageCount() {
+        if (metricsUsageEnabled) {
+            indexUsageCount.increment();
+        }
+    }
+
+    /**
+     * Return create or drop index usage count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getIndexUsageCount() {
+        return indexUsageCount.sum();
+    }
+
+    /**
+     * Increment truncate command count.
+     * For internal use only.
+     */
+    public void addTruncateCount() {
+        if (metricsUsageEnabled) {
+            truncateCount.increment();
+        }
+    }
+
+    /**
+     * Return truncate command count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getTruncateCount() {
+        return truncateCount.sum();
     }
 
     /**
