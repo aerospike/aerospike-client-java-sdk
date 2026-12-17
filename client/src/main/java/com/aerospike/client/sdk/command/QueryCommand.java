@@ -132,6 +132,7 @@ public final class QueryCommand extends Command {
 
         if (qb.getChunkSize() > 0) {
             this.maxRecords = qb.getChunkSize();
+            super.cluster.addPaginationCount();
         }
         else if (qb.getChunkSize() == 0 && qb.getLimit() > 0) {
             this.maxRecords = qb.getLimit();

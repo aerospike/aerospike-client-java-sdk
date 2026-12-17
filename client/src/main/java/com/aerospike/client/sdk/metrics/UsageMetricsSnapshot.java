@@ -35,6 +35,7 @@ public final class UsageMetricsSnapshot {
     public final long operateAel;
     public final long operateExp;
     public final long transaction;
+    public final long queryPartitionFilter;
 
 	public UsageMetricsSnapshot(Cluster cluster) {
 		this.blocking = cluster.getBlockingCount();
@@ -50,6 +51,7 @@ public final class UsageMetricsSnapshot {
         this.operateAel = cluster.getAelOperateCount();
         this.operateExp = cluster.getExpOperateCount();
         this.transaction = cluster.getTransactionCount();
+        this.queryPartitionFilter = cluster.getPaginationCount();
 	}
 
     @Override
@@ -68,6 +70,7 @@ public final class UsageMetricsSnapshot {
             + ", operateAel=" + operateAel
             + ", operateExp=" + operateExp
             + ", transaction=" + transaction
+            + ", queryPartitionFilter=" + queryPartitionFilter
             + '}';
     }
 }

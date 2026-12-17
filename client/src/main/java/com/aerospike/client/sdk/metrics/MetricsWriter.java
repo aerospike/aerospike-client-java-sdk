@@ -123,7 +123,7 @@ public final class MetricsWriter implements IMetricsExporter {
 		sb.setLength(0);
 		sb.append(now.format(TimestampFormat));
 		sb.append(" header(7)");
-		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,batch_partial_failure,nodes_active,cluster_latencies[],nodes[]]");
+		sb.append(" cluster[cluster_name,client_type,client_version,app_id,labels[],cpu,mem,recover_queue_size,nodes_invalid,command_count,blocking_count,deferred_count,background_count,shape_point,shape_batch,shape_query,object_mapping_read,object_mapping_write,filter_ael,filter_exp,operate_ael,operate_exp,transaction,query_partition_filter,command_retries,validation_open_failure,validation_tls_handshake_failure,validation_auth_failure,batch_partial_failure,nodes_active,cluster_latencies[],nodes[]]");
 		sb.append(" labels[name,value]");
 		sb.append(" nodes[name,address,port,error_rate,connection_open_failure,connection_tls_handshake_failure,connection_auth_failure,connection_closed_error,connection_closed_idle,connection_closed_pool_shrink,connection_closed_node_removed,pool_exhausted,conns_in_use,conns_in_pool,conns_opened,conns_closed,conn_latency[],namespaces[]]");
 		sb.append(" namespaces[name,errors,client_timeouts,server_timeouts,key_busy,record_too_big,device_overload,bytes_in,bytes_out,latency[]]");
@@ -202,6 +202,8 @@ public final class MetricsWriter implements IMetricsExporter {
         sb.append(usage.operateExp); // feature.operate.exp
         sb.append(',');
         sb.append(usage.transaction); // feature.transaction
+        sb.append(',');
+        sb.append(usage.queryPartitionFilter); // feature.query.partition_filter
 
         sb.append(',');
 		sb.append(ms.commandRetries); // cluster.command.retries

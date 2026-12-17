@@ -122,6 +122,7 @@ public class Cluster implements Closeable {
     private final LongAdder connAuthFailures;     // cluster.validation.connection.auth.failure
     private final LongAdder tlsHandshakeFailures; // cluster.validation.connection.tls.handshake.failure
     private final LongAdder batchPartialFailures; // batch.partial_failure
+    private final LongAdder paginationCount;      // feature.query.partition_filter
     private final AtomicInteger nodeIndex;
     private final AtomicInteger replicaIndex;
     private final AtomicBoolean closed;
@@ -176,6 +177,7 @@ public class Cluster implements Closeable {
         connAuthFailures = new LongAdder();
         tlsHandshakeFailures = new LongAdder();
         batchPartialFailures = new LongAdder();
+        paginationCount = new LongAdder();
         nodeIndex = new AtomicInteger();
         replicaIndex = new AtomicInteger();
         closed = new AtomicBoolean();
@@ -1347,7 +1349,7 @@ public class Cluster implements Closeable {
     }
 
     /**
-     * Increment batch partial failures (row specific errors) count for failed connections without an assigned node.
+     * Increment batch partial failures (row specific errors) count.
      * For internal use only.
      */
     public void addBatchPartialFailures() {
@@ -1362,6 +1364,24 @@ public class Cluster implements Closeable {
      */
     public long getBatchPartialFailures() {
         return batchPartialFailures.sum();
+    }
+
+    /**
+     * Increment query pagination count.
+     * For internal use only.
+     */
+    public void addPaginationCount() {
+        if (metricsUsageEnabled) {
+            paginationCount.increment();
+        }
+    }
+
+    /**
+     * Return query pagination count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getPaginationCount() {
+        return paginationCount.sum();
     }
 
     /**
