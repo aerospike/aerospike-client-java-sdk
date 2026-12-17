@@ -1683,6 +1683,7 @@ public class Node implements Closeable {
     public long getBytesOut(String namespace) {
         return (metrics != null)? metrics.bytesOutCounter.getCountByNS(namespace) : 0;
     }
+
     /**
      * Add to the count of bytes received from the node. For internal use only.
      */

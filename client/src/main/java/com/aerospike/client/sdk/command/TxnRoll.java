@@ -91,7 +91,7 @@ public final class TxnRoll {
             parent = new BatchCommand(cluster, partitions, txn, txn.getNamespace(),
                 records, null, false, false, attr.linearize, false, verifyPolicy);
 
-            BatchStatus status = new BatchStatus();
+            BatchStatus status = new BatchStatus(cluster, false);
 
             List<BatchNode> bns = BatchNodes.generate(cluster, parent, records, status);
 
@@ -298,7 +298,7 @@ public final class TxnRoll {
         BatchCommand parent = new BatchCommand(cluster, partitions, txn, txn.getNamespace(),
             records, null, false, false, attr.linearize, false, rollPolicy);
 
-        BatchStatus status = new BatchStatus();
+        BatchStatus status = new BatchStatus(cluster, false);
 
         List<BatchNode> bns = BatchNodes.generate(cluster, parent, records, status);
 

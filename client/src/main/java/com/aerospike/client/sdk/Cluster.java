@@ -121,6 +121,7 @@ public class Cluster implements Closeable {
     private final LongAdder connOpenFailures;     // cluster.validation.connection.open.failure
     private final LongAdder connAuthFailures;     // cluster.validation.connection.auth.failure
     private final LongAdder tlsHandshakeFailures; // cluster.validation.connection.tls.handshake.failure
+    private final LongAdder batchPartialFailures; // batch.partial_failure
     private final AtomicInteger nodeIndex;
     private final AtomicInteger replicaIndex;
     private final AtomicBoolean closed;
@@ -174,6 +175,7 @@ public class Cluster implements Closeable {
         connOpenFailures = new LongAdder();
         connAuthFailures = new LongAdder();
         tlsHandshakeFailures = new LongAdder();
+        batchPartialFailures = new LongAdder();
         nodeIndex = new AtomicInteger();
         replicaIndex = new AtomicInteger();
         closed = new AtomicBoolean();
@@ -928,7 +930,7 @@ public class Cluster implements Closeable {
     }
 
     /**
-     * Return if latency should be captured.
+     * Return if command metrics should be captured.
      */
     public boolean isLatencyEnabled() {
         if (!metricsOperationalEnabled || metricsThreshold <= 0) {
@@ -1342,6 +1344,24 @@ public class Cluster implements Closeable {
      */
     public long getTlsHandshakeFailures() {
         return tlsHandshakeFailures.sum();
+    }
+
+    /**
+     * Increment batch partial failures (row specific errors) count for failed connections without an assigned node.
+     * For internal use only.
+     */
+    public void addBatchPartialFailures() {
+        if (metricsOperationalEnabled) {
+            batchPartialFailures.increment();
+        }
+    }
+
+    /**
+     * Return batch partial failures (row specific errors) count.
+     * The value is cumulative and not reset per metrics interval.
+     */
+    public long getBatchPartialFailures() {
+        return batchPartialFailures.sum();
     }
 
     /**

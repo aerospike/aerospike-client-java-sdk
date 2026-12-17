@@ -20,15 +20,20 @@ import java.util.ArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 
 import com.aerospike.client.sdk.AerospikeException;
+import com.aerospike.client.sdk.Cluster;
 import com.aerospike.client.sdk.Key;
 
 public final class BatchStatus implements BatchNodes.IBatchStatus {
     private final ReentrantLock lock;
+    private final Cluster cluster;
     private ArrayList<AerospikeException> subExceptions;
     private AerospikeException exception;
+    private final boolean sample;
     private boolean error;
 
-    public BatchStatus() {
+    public BatchStatus(Cluster cluster, boolean sample) {
+        this.cluster = cluster;
+        this.sample = sample;
         this.lock = new ReentrantLock();
     }
 
@@ -40,11 +45,19 @@ public final class BatchStatus implements BatchNodes.IBatchStatus {
     @Override
     public void batchKeyError(AerospikeException e) {
         error = true;
+
+        if (sample) {
+            cluster.addBatchPartialFailures();
+        }
     }
 
     public void setRowError() {
         // Indicate that a key specific error occurred.
         error = true;
+
+        if (sample) {
+            cluster.addBatchPartialFailures();
+        }
     }
 
     public void addSubException(AerospikeException ae) {

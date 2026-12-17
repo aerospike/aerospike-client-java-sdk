@@ -157,7 +157,7 @@ class OperationSpecExecutor {
         Behavior behavior = session.getBehavior();
         // TODO: Put in hashmap
         BatchAttr attr = new BatchAttr();
-        BatchStatus status = new BatchStatus();
+        BatchStatus status = new BatchStatus(cluster, latencyEnabled);
         AerospikeException except = null;
         String namespace = null;
         boolean multipleNamespaces = false;

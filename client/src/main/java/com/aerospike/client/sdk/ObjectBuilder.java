@@ -887,7 +887,7 @@ public class ObjectBuilder<T> {
 
         BatchCommand parent = prepareBatch(latencyEnabled);
         List<BatchRecord> records = parent.getRecords();
-        BatchStatus status = new BatchStatus();
+        BatchStatus status = new BatchStatus(cluster, latencyEnabled);
 
         List<BatchNode> bns = BatchNodes.generate(cluster, parent, records, status);
 
@@ -981,7 +981,7 @@ public class ObjectBuilder<T> {
 
         BatchCommand parent = prepareBatch(latencyEnabled);
         List<BatchRecord> records = parent.getRecords();
-        BatchStatus status = new BatchStatus();
+        BatchStatus status = new BatchStatus(cluster, latencyEnabled);
 
         List<BatchNode> bns = BatchNodes.generate(cluster, parent, records, status);
 
