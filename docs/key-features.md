@@ -72,8 +72,8 @@ try (Cluster cluster = new ClusterDefinition("localhost", 3000).connect()) {
 Cluster cluster = new ClusterDefinition("seed1", 3000)
     .withNativeCredentials("admin", "password")
     .usingServicesAlternate()
-    .preferredRacks(1, 2)
-    .validateClusterNameIs("prod-cluster")
+    .preferringRacks(1, 2)
+    .clusterName("prod-cluster")
     .connect();
 ```
 
@@ -104,11 +104,15 @@ Cluster cluster = new ClusterDefinition("seed1", 3000)
 
 ### Logging
 
-```java
-new ClusterDefinition("seed1", 3000)
-    .withLogLevel(Level.INFO)
-    .useLogSink(myLogCallback)
-    .connect();
+The SDK logs through [SLF4J](https://www.slf4j.org/); there is no logging setting on
+`ClusterDefinition`. Add the SLF4J binding your application uses (Logback, Log4j2,
+`slf4j-simple`, …) and set levels on the SDK's loggers, which all sit under
+`com.aerospike.client.sdk` (for example `com.aerospike.client.sdk.tend` and
+`com.aerospike.client.sdk.command`). With `slf4j-simple`, in
+`simplelogger.properties`:
+
+```properties
+org.slf4j.simpleLogger.log.com.aerospike.client.sdk=info
 ```
 
 ---
@@ -251,13 +255,13 @@ int ttl = rec.getTimeToLive();
 
 ```java
 RecordStream rs = session.query(users.ids("alice", "bob", "charlie"))
-    .bins("name", "age")
+    .readingOnlyBins("name", "age")
     .execute();
 
-for (RecordResult result : rs) {
+rs.forEach(result -> {
     Record rec = result.recordOrThrow();
     System.out.println(rec.getString("name"));
-}
+});
 ```
 
 ### Delete, touch, exists
@@ -340,11 +344,12 @@ while (rs.hasNext()) {
     }
 }
 
-// Enhanced for loop (RecordStream is Iterable via Iterator)
-for (RecordResult result : rs) {
+// forEach (RecordStream is an Iterator, not an Iterable, so it can't be
+// used in an enhanced for loop)
+rs.forEach(result -> {
     Record rec = result.recordOrThrow();
     System.out.println(rec.getString("name"));
-}
+});
 
 // Java Stream API (closes RecordStream when stream closes)
 try (Stream<RecordResult> stream = rs.stream()) {
@@ -430,7 +435,7 @@ try (rs) {
 
 **Ordering:** `RecordStream` yields rows in **the order operations were chained**, matching the batch request index order. The server may complete sub-requests in any order; the client **re-associates** each response with its batch index before publishing, so wire timing does not reorder the stream relative to your chain.
 
-**Omitted rows:** If a leg is **not** included in the stream (for example `KEY_NOT_FOUND` when `includeMissingKeys` is off, or `FILTERED_OUT` depending on `failOnFilteredOut`), the stream has **fewer elements** than chained read legs. Blind positional `next(); next()` can then mis-pair types with your variables — check `RecordResult#key()`, `RecordResult#index()`, or `RecordResult#isOk()` before calling `toObject()`, enable `includeMissingKeys()` when you need placeholders for missing keys, or drive logic from key correlation.
+**Omitted rows:** If a leg is **not** included in the stream (for example `KEY_NOT_FOUND` when `includeMissingKeys` is off, or `FILTERED_OUT` depending on `failOnFilteredOut`), the stream has **fewer elements** than chained read legs. Blind positional `next(); next()` can then mis-pair types with your variables — check `RecordResult#getKey()`, `RecordResult#getIndex()`, or `RecordResult#isOk()` before calling `toObject()`, enable `includeMissingKeys()` when you need placeholders for missing keys, or drive logic from key correlation.
 
 ```java
 // Safer heterogeneous consumption: branch on key or result code before mapping
@@ -439,14 +444,15 @@ RecordStream rs = session
     .query(orders.id(500))
     .includeMissingKeys()
     .execute();
-for (RecordResult rr : rs) {
+while (rs.hasNext()) {
+    RecordResult rr = rs.next();
     if (!rr.isOk()) {
         continue;
     }
-    if (rr.key().equals(customers.id(1001).getKey())) {
+    if (rr.getKey().equals(customers.id(1001))) {
         Customer c = rr.toObject();
         // ...
-    } else if (rr.key().equals(orders.id(500).getKey())) {
+    } else if (rr.getKey().equals(orders.id(500))) {
         Order o = rr.toObject();
         // ...
     }
@@ -518,7 +524,28 @@ session.query(users)
     .execute();
 ```
 
+### Formatted where clauses and AEL injection
+
+`where(String ael, Object... params)` builds the expression with
+`String.format(ael, params)`:
+
+```java
+session.query(users)
+    .where("$.age > %d and $.city == '%s'", 30, "London")
+    .execute();
+```
+
+> **Warning:** the formatted values are pasted into the AEL text as-is; they
+> are not quoted or escaped. If any value comes from user input or another
+> untrusted source, it can change the meaning of the expression (AEL
+> injection). For example, a `city` of `x' or $.age > 0 or $.city == 'x`
+> widens the filter above to match records it was meant to exclude. Use this form
+> only with values you control, and use Prepared AEL (below) for anything else.
+
 ### Prepared AEL (parameterised)
+
+`PreparedAel` binds each value as an escaped AEL literal, so a value cannot
+alter the expression. Use it for untrusted input.
 
 ```java
 PreparedAel prepared = PreparedAel.prepare("$.age > ?0 and $.city == ?1");
@@ -687,7 +714,7 @@ session.update(users.id("alice"))
     .execute();
 ```
 
-Full terminal list and filter contract: [CDT path operations](cdt-path-operations.md). Classic single-selection CDT remains in [list-operations.md](list-operations.md) and [map-operations.md](map-operations.md).
+Classic single-selection CDT remains in [list-operations.md](list-operations.md) and [map-operations.md](map-operations.md).
 
 ### Return type control
 
@@ -718,6 +745,36 @@ Dataset-level queries scan entire sets. When a matching secondary index
 exists, the SDK automatically selects it — this is transparent to application
 code and requires no query changes.
 
+**No usable index: primary-index fallback.** If no secondary index can serve
+a `where(...)` clause, the query falls back by default to a primary-index query
+(a scan of the whole set) and applies the `where(...)` clause as a filter on
+each record. This is controlled by the query setting `allowScansWithWhere`,
+which defaults to `true` in `Behavior.DEFAULT`. With the setting off, such a
+query fails with `AerospikeException` (`ResultCode.INDEX_NOTFOUND`) instead of
+scanning. Queries that do use a secondary index are not affected.
+
+Turn the fallback off for every query in a behavior:
+
+```java
+Behavior strict = Behavior.DEFAULT.deriveWithChanges("strict", b -> b
+    .on(Selectors.reads().query(), ops -> ops
+        .allowScansWithWhere(false)
+    )
+);
+```
+
+In YAML, set `allow_scans_with_where: false` in the behavior's `query` block.
+
+Or override the behavior for a single query with a hint
+(`allowScansWithWhere()` turns the fallback back on for one query):
+
+```java
+session.query(users)
+    .where("$.age > 30")
+    .withHint(hint -> hint.disallowScansWithWhere())
+    .execute();
+```
+
 ```java
 RecordStream rs = session.query(users)
     .where("$.age > 30")
@@ -725,10 +782,10 @@ RecordStream rs = session.query(users)
     .limit(100)
     .execute();
 
-for (RecordResult result : rs) {
+rs.forEach(result -> {
     Record rec = result.recordOrThrow();
     System.out.println(rec.getString("name") + ": " + rec.getLong("age"));
-}
+});
 ```
 
 Attach `filter(Filter)` when you want to name the secondary-index access path
@@ -755,12 +812,12 @@ size and ensure it fits within available heap:
 ```java
 RecordStream rs = session.query(users)
     .where("$.status == 'active'")
-    .sortReturnedSubsetBy("age", SortDir.SORT_DESC)
     .limit(100)
     .execute();
 
-NavigatableRecordStream pages = rs.asNavigatableStream();
-pages.pageSize(20);
+NavigatableRecordStream pages = rs.asNavigatableStream()
+    .sortBy("age", SortDir.SORT_DESC)
+    .pageSize(20);
 
 int pageNumber = 1;
 while (pages.hasMorePages()) {
@@ -827,19 +884,19 @@ and asynchronous `executeAsync()`:
 RecordStream rs = session.query(users.ids("alice", "bob"))
     .execute(ErrorStrategy.IN_STREAM);
 
-for (RecordResult result : rs) {
+rs.forEach(result -> {
     if (result.isOk()) {
         System.out.println(result.recordOrThrow().getString("name"));
     } else {
-        System.err.println("Error for " + result.getKey() + ": " + result.resultCode());
+        System.err.println("Error for " + result.getKey() + ": " + result.getResultCode());
     }
-}
+});
 ```
 
 ```java
 // Synchronous with callback
 RecordStream rs = session.query(users.ids("alice", "bob"))
-    .execute(err -> System.err.println("Failed: " + err.getKey()));
+    .execute((key, resultCode, ex) -> System.err.println("Failed: " + key + ": " + resultCode));
 ```
 
 For async usage, the same **per-record** strategies are passed to `executeAsync()` — see
@@ -870,7 +927,7 @@ while (rs.hasNext()) {
     if (result.isOk()) {
         System.out.println(result.recordOrThrow().getString("name"));
     } else {
-        System.err.println("Error for " + result.getKey() + ": " + result.resultCode());
+        System.err.println("Error for " + result.getKey() + ": " + result.getResultCode());
     }
 }
 ```
@@ -878,7 +935,7 @@ while (rs.hasNext()) {
 ```java
 // Errors dispatched to a callback — stream contains only successes
 RecordStream rs = session.query(users.ids("alice", "bob"))
-    .executeAsync(err -> System.err.println("Failed: " + err.getKey()));
+    .executeAsync((key, resultCode, ex) -> System.err.println("Failed: " + key + ": " + resultCode));
 
 while (rs.hasNext()) {
     Record rec = rs.next().recordOrThrow();
@@ -1289,7 +1346,7 @@ entry points so the SDK knows `Class<T>`.
 
 **`TypedKey` / `TypedKeyList`:** `TypedDataSet` exposes `id(...)`, **`ids(...)`** returning **`TypedKeyList<T>`** (also a **`List<TypedKey<T>>`**), and digest helpers for batch chains and **`queryTypedKeys`**.
 
-**`Iterable` semantics:** `TypedRecordStream` implements `Iterable<RecordResult>` with `iterator()` returning the stream itself — **one pass**. An enhanced `for` loop consumes the stream the same way as iterating a `RecordStream`.
+**`Iterable` semantics:** `TypedRecordStream` implements `Iterable<RecordResult>` with `iterator()` returning the stream itself — **one pass**. An enhanced `for` loop consumes it in one pass, like `hasNext()`/`next()` on a `RecordStream` (which is an `Iterator`, not an `Iterable`, so it has no enhanced `for` loop).
 
 ### Reading objects
 

@@ -18,3 +18,4 @@ client/.flattened-pom.xml
 dependency-reduced-pom.xml
 .claude
 *.versionsBackup
+.cursor/

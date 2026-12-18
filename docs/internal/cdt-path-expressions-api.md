@@ -1,6 +1,6 @@
 # CDT path-style operations — legacy `CTX` mapping (engineering)
 
-**Not the application API.** Application code should use [CDT path operations](../cdt-path-operations.md) (`onEachChild`, `collect*`, `modifyBy`, `removeMatches`). This file is the engineering mapping onto `CdtOperation.selectByPath` / `modifyByPath` for legacy-client ports.
+**Not the application API.** Application code should use [Path iteration](../key-features.md#path-iteration-oneachchild) (`onEachChild`, `collect*`, `modifyBy`, `removeMatches`). This file is the engineering mapping onto `CdtOperation.selectByPath` / `modifyByPath` for legacy-client ports.
 
 **Audience:** SDK / client engineering  
 **Status:** Shipped for **`Exp`** filters and modify bodies. **`String` (AEL)** and **`PreparedAel`** overloads compile but throw **`UnsupportedOperationException`** until AEL compilation supports path-scoped fragments (`com.aerospike.client.sdk.cdt.path.CdtPathExpressionAel`).  
@@ -287,7 +287,7 @@ session.query(key)
 The fluent surface in §2 is shipped. Left:
 
 - **AEL path fragments** — `onEachChild(String)` / `modifyBy(String)` / `PreparedAel` still throw `UnsupportedOperationException` (`CdtPathExpressionAel`).
-- **AEL syntax page** — `docs/ael/path-expressions.md` still describes the low-level `CTX` / `CdtOperation` mapping; application Java should follow [CDT path operations](../cdt-path-operations.md).
+- **AEL syntax page** — `docs/ael/path-expressions.md` still describes the low-level `CTX` / `CdtOperation` mapping; application Java should follow [Path iteration](../key-features.md#path-iteration-oneachchild).
 
 ---
 

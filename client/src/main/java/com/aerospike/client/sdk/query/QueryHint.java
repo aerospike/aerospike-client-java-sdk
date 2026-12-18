@@ -26,7 +26,11 @@ import com.aerospike.client.sdk.policy.QueryDuration;
  * <ul>
  *   <li>{@code forIndex(name)} &ndash; soft index name hint (field {@code 21} on explain)</li>
  *   <li>{@code forBin(name)} &ndash; prefer the secondary index on a specific bin (legacy path)</li>
- *   <li>{@code requireIndex()} &ndash; reject primary-index fallback on explain ({@code REQUIRE_INDEX})</li>
+ *   <li>{@code disallowScansWithWhere()} &ndash; reject primary-index fallback when no secondary
+ *       index can serve the {@code where} clause ({@code REQUIRE_INDEX}); the query then fails with
+ *       {@code INDEX_NOTFOUND} instead of scanning</li>
+ *   <li>{@code allowScansWithWhere()} &ndash; permit primary-index fallback for this query, overriding
+ *       the behavior's {@code allowScansWithWhere} setting (which defaults to {@code true})</li>
  *   <li>{@code hardHint()} &ndash; after {@code forIndex}, require that index only ({@code HARD_HINT})</li>
  *   <li>{@code queryDuration(duration)} &ndash; override the expected query duration</li>
  * </ul>
