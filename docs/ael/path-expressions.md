@@ -1,6 +1,6 @@
 # AEL Path Expressions
 
-Application Java uses the fluent path API (`onEachChild`, `collectValues`, `modifyBy`, `removeMatches`). See [CDT path operations](../cdt-path-operations.md). This page is the **AEL text syntax** (`$.store.book.*.remove()`) and the low-level `CTX` / `CdtOperation` mapping, not the chain an application should generate.
+Application Java uses the fluent path API (`onEachChild`, `collectValues`, `modifyBy`, `removeMatches`). See [Path iteration](../key-features.md#path-iteration-oneachchild). This page is the **AEL text syntax** (`$.store.book.*.remove()`) and the low-level `CTX` / `CdtOperation` mapping, not the chain an application should generate.
 
 ## Background
 
