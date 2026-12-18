@@ -518,7 +518,28 @@ session.query(users)
     .execute();
 ```
 
+### Formatted where clauses and AEL injection
+
+`where(String ael, Object... params)` builds the expression with
+`String.format(ael, params)`:
+
+```java
+session.query(users)
+    .where("$.age > %d and $.city == '%s'", 30, "London")
+    .execute();
+```
+
+> **Warning:** the formatted values are pasted into the AEL text as-is; they
+> are not quoted or escaped. If any value comes from user input or another
+> untrusted source, it can change the meaning of the expression (AEL
+> injection). For example, a `city` of `x' or $.age > 0 or $.city == 'x`
+> widens the filter above to match records it was meant to exclude. Use this form
+> only with values you control, and use Prepared AEL (below) for anything else.
+
 ### Prepared AEL (parameterised)
+
+`PreparedAel` binds each value as an escaped AEL literal, so a value cannot
+alter the expression. Use it for untrusted input.
 
 ```java
 PreparedAel prepared = PreparedAel.prepare("$.age > ?0 and $.city == ?1");
@@ -717,6 +738,36 @@ session.query(users.id("alice"))
 Dataset-level queries scan entire sets. When a matching secondary index
 exists, the SDK automatically selects it — this is transparent to application
 code and requires no query changes.
+
+**No usable index: primary-index fallback.** If no secondary index can serve
+a `where(...)` clause, the query falls back by default to a primary-index query
+(a scan of the whole set) and applies the `where(...)` clause as a filter on
+each record. This is controlled by the query setting `allowScansWithWhere`,
+which defaults to `true` in `Behavior.DEFAULT`. With the setting off, such a
+query fails with `AerospikeException` (`ResultCode.INDEX_NOTFOUND`) instead of
+scanning. Queries that do use a secondary index are not affected.
+
+Turn the fallback off for every query in a behavior:
+
+```java
+Behavior strict = Behavior.DEFAULT.deriveWithChanges("strict", b -> b
+    .on(Selectors.reads().query(), ops -> ops
+        .allowScansWithWhere(false)
+    )
+);
+```
+
+In YAML, set `allow_scans_with_where: false` in the behavior's `query` block.
+
+Or override the behavior for a single query with a hint
+(`allowScansWithWhere()` turns the fallback back on for one query):
+
+```java
+session.query(users)
+    .where("$.age > 30")
+    .withHint(hint -> hint.disallowScansWithWhere())
+    .execute();
+```
 
 ```java
 RecordStream rs = session.query(users)

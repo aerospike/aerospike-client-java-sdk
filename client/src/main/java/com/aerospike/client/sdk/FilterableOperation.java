@@ -52,6 +52,12 @@ public interface FilterableOperation<T extends FilterableOperation<T>> {
      * {@code where} clauses may be compiled on the server whenever parsing does not produce a
      * secondary-index slice (client parsing still runs first when index selection applies).</p>
      *
+     * <p><b>Injection:</b> {@code params} are substituted with {@code String.format(ael, params)}
+     * and are not quoted or escaped. Passing untrusted input this way can change the meaning of
+     * the expression (AEL injection). For untrusted values use
+     * {@code where(PreparedAel, Object...)}, which binds each value as an escaped AEL literal.
+     * See {@code docs/key-features.md}, "Formatted where clauses and AEL injection".</p>
+     *
      * @param ael the AEL filter expression
      * @param params The params used to replace arguments in the AEL string (used by {@code String.format(ael, params)})
      * @return this builder for method chaining

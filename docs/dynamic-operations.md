@@ -486,6 +486,11 @@ ExecuteTask task = session.backgroundTask()
 task.waitTillComplete();
 ```
 
+> **Warning:** `where(String, Object...)` substitutes values with `String.format`
+> and does not quote or escape them, so untrusted input can alter the expression
+> (AEL injection). Use `PreparedAel` for values you don't control. See
+> [Formatted where clauses and AEL injection](key-features.md#formatted-where-clauses-and-ael-injection).
+
 ---
 
 ## 8. Transactions with Dynamic Operations
