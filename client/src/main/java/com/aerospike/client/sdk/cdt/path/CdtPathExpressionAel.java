@@ -20,13 +20,13 @@ import com.aerospike.client.sdk.query.PreparedAel;
 
 /**
  * Centralized stubs for AEL-based CDT path fragments until the AEL compiler understands path-scoped
- * references (see {@code docs/ael/path-expressions.md} and {@code docs/sdk-documentation/cdt-path-expressions-api.md}).
+ * references (see {@code docs/ael/path-expressions.md} and {@code docs/internal/cdt-path-expressions-api.md}).
  */
 public final class CdtPathExpressionAel {
 
     private static final String MSG =
             "AEL and PreparedAel are not yet supported for CDT path filters or modify bodies; use Exp. "
-                    + "See docs/ael/path-expressions.md and docs/sdk-documentation/cdt-path-expressions-api.md.";
+                    + "See docs/ael/path-expressions.md and docs/internal/cdt-path-expressions-api.md.";
 
     private CdtPathExpressionAel() {
     }

@@ -756,4 +756,4 @@ session.update(key)
     .execute();
 ```
 
-Requires server ≥ 8.1.1. Full terminal list (`collectValues`, `modifyBy`, `removeMatches`) and the `Exp` filter contract: [CDT path operations](cdt-path-operations.md).
+Requires server ≥ 8.1.1. Full terminal list (`collectValues`, `modifyBy`, `removeMatches`) and the `Exp` filter contract: [Path iteration](key-features.md#path-iteration-oneachchild).

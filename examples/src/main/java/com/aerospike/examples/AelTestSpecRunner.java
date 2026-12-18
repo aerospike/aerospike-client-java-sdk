@@ -28,7 +28,7 @@ import com.aerospike.client.sdk.Session;
 import com.aerospike.client.sdk.policy.Behavior;
 
 /**
- * Runnable test suite matching the specifications in docs/ael-test-specifications.md.
+ * Runnable test suite matching the specifications in docs/internal/ael-test-specifications.md.
  *
  * <p>Connects to Aerospike, seeds test data, and exercises AEL expressions across
  * all major categories: scalar access, type casting, map/list access, nesting,

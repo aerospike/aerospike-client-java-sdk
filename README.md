@@ -2,112 +2,34 @@
 
 A ground-up redesign of the Aerospike Java client — fluent, type-safe, and built for modern Java (21+).
 
-## Quick Start
+## AI coding agent entry point
 
-```java
-import com.aerospike.client.sdk.Cluster;
-import com.aerospike.client.sdk.ClusterDefinition;
-import com.aerospike.client.sdk.DataSet;
-import com.aerospike.client.sdk.Record;
-import com.aerospike.client.sdk.Session;
-import com.aerospike.client.sdk.policy.Behavior;
-import java.util.List;
-import java.util.Map;
+Maven central artifact `com.aerospike:aerospike-client-sdk`.
 
-public class QuickStart {
-    public static void main(String[] args) {
-        // Connect to the cluster
-        try (Cluster cluster = new ClusterDefinition("localhost", 3000)
-                .withNativeCredentials("admin", "password")
-                .connect()) {
+**Three Aerospike Java client packages exist and they are not interchangeable:**
 
-            Session session = cluster.createSession(Behavior.DEFAULT);
-            DataSet users = DataSet.of("test", "users");
+| Package | What it is |
+|---|---|
+| `aerospike-client-sdk` | this SDK - fluent, type-safe, and built for modern Java (21+) with virtual thread support. |
+| `aerospike-client-jdk8` | the legacy client for JDK8+ - a different API entirely |
+| `aerospike-client-jdk21` | the legacy client for JDK21+ - a different API entirely with virtual thread support. |
 
-            // --- Insert some data ---
-            session.upsert(users.id("alice"))
-                .bin("name").setTo("Alice")
-                .bin("age").setTo(30)
-                .bin("tags").setTo(List.of("admin", "active"))
-                .bin("scores").setTo(List.of(95, 87, 92, 78))
-                .bin("prefs").setTo(Map.of("theme", "dark", "lang", "en"))
-                .execute();
+Authoritative version: `<version>` in the root `pom.xml`. A developer preview whose signatures
+may change between releases. Requires Java 21+ (24+ recommended for virtual thread
+performance) and Maven 3.9.5+.
 
-            // --- Read it back ---
-            Record record = session.query(users.id("alice"))
-                .execute()
-                .getFirstRecord();
+**This is not the legacy client.** `com.aerospike:aerospike-client-sdk` and
+`com.aerospike:aerospike-client-jdk21` are different APIs. Do not mix their idioms —
+see Known traps.
 
-            System.out.println(record.getString("name"));  // Alice
-            System.out.println(record.getLong("age"));      // 30
+New here? Start with the [Quick Start](docs/README.md), then use the table below.
 
-            // --- Update a bin ---
-            session.update(users.id("alice"))
-                .bin("age").setTo(31)
-                .execute();
-
-            // --- Append to a list ---
-            session.upsert(users.id("alice"))
-                .bin("scores").listAppend(99)
-                .execute();
-
-            // --- Query a list range ---
-            session.query(users.id("alice"))
-                .bin("scores").onListValueRange(90, 100).getValues()
-                .execute();
-
-            // --- Set a map entry ---
-            session.upsert(users.id("alice"))
-                .bin("prefs").onMapKey("notifications").upsert(true)
-                .execute();
-
-            // --- Read a map key ---
-            session.query(users.id("alice"))
-                .bin("prefs").onMapKey("theme").getValues()
-                .execute();
-
-            // --- Filter with AEL ---
-            session.query(users)
-                .where("$.age > 25 and 'active' in $.tags")
-                .execute();
-        }
-    }
-}
-```
-
-### What's happening
-
-1. **Connect** — `ClusterDefinition` configures the connection (hosts, credentials, TLS);
-   calling `.connect()` returns a `Cluster` that manages node discovery and connection
-   pooling. `Cluster` is `Closeable` — wrap it in try-with-resources.
-
-2. **Session** — A lightweight handle through which all operations flow. Create as many as
-   you need with different `Behavior` profiles to vary timeouts, retries, and consistency
-   settings without changing application code.
-
-3. **Write verbs** — `upsert`, `insert`, `update`, `replace`, and `replaceIfExists` each
-   enforce intent at the method level. No more runtime policy flags.
-
-4. **Reads** — `session.query(key)` returns a `RecordStream` that works as an `Iterator`,
-   a Java `Stream`, or a `CompletableFuture`.
-
-5. **CDT operations** — Bins containing Lists and Maps are manipulated through a fluent
-   navigation chain: select elements (`.onListValueRange(...)`, `.onMapKey(...)`), then
-   choose an action (`.getValues()`, `.remove()`, `.count()`). See the
-   [List Operations](docs/list-operations.md) and [Map Operations](docs/map-operations.md)
-   references for every available operation.
-
-6. **AEL filtering** — The Aerospike Expression Language lets you write server-side filters
-   as concise strings (`"$.age > 25"`). When a matching secondary index exists, the SDK
-   selects it automatically. See the [AEL Documentation](docs/ael-documentation.md) for
-   the full language reference.
-
-## Features
+### What to read, by task
 
 For comprehensive documentation with code examples for every feature, see the
 [Key Features Guide](docs/key-features.md).
 
-| Feature | Description | Details |
+| Feature | Description | Authoritative for |
 |---|---|---|
 | **Fluent write verbs** | `insert`, `update`, `upsert`, `replace`, `replaceIfExists` — intent is explicit at the method level | [Write Operations](docs/key-features.md#write-operations) |
 | **Reads & RecordStream** | Universal `RecordStream` return type with Iterator, Stream, and CompletableFuture support | [Read Operations](docs/key-features.md#read-operations), [RecordStream](docs/key-features.md#recordstream) |
@@ -128,13 +50,81 @@ For comprehensive documentation with code examples for every feature, see the
 | **Info commands** | Typed, structured access to cluster metadata (namespaces, sets, indexes) | [Info Commands](docs/key-features.md#info-commands) |
 | **Exception hierarchy** | Fine-grained unchecked exceptions with result codes for programmatic handling | [Exceptions](docs/key-features.md#exception-hierarchy) |
 
-## Known traps
 
+### Repository map
+
+```text
+aerospike-client-java-sdk/
+├── README.md            entry point (this file)
+├── AGENTS.md            pointer to the AI coding agent entry point section above
+├── AI_PIPELINE.md       build, test, conventions and gotchas for AI agents
+├── AI_VALIDATIONS.yaml  checks a change must pass (build, tests, examples, API stability)
+├── pom.xml              parent POM — authoritative <version>; modules client, examples, benchmarks
+├── docs/                narrative reference — 30 documents
+│   ├── README.md        Quick Start + docs index — start here
+│   ├── key-features.md  feature-by-feature reference with examples
+│   ├── ael-documentation.md, ael/   Aerospike Expression Language
+│   ├── list-operations.md, map-operations.md, string-operations.md
+│   ├── api-builder-reference.md, object-mapping.md, exception-hierarchy.md
+│   ├── internal/        plans, PRDs and specs for maintainers — not an API reference
+│   └── ...
+├── client/
+│   ├── src/main/java/com/aerospike/client/sdk/   410 source files
+│   │   ├── ael/         expression language
+│   │   ├── cdt/         list and map operations
+│   │   ├── exp/         expressions
+│   │   ├── policy/      Behavior and policy configuration
+│   │   ├── query/       queries, scans, RecordStream
+│   │   ├── vector/      VECTOR value type and distance metrics
+│   │   ├── discovery/   seed providers and address translators
+│   │   └── operation/, info/, task/, metrics/, command/, tend/, util/
+│   └── src/test/java/com/aerospike/client/sdk/   260 test files
+│       └── command/, discovery/, exp/, mapper/, metrics/, policy/, query/, tend/, util/, vector/, ...
+├── examples/            23 runnable examples that double as documentation source
+│   ├── README.md        how to build and run them
+│   └── run_examples     ./run_examples <ExampleName>
+└── benchmarks/          load generator (run_benchmarks), not an API reference
+```
+
+Javadoc: `mvn javadoc:javadoc`.
+
+### Precedence when sources disagree
+
+1. Javadoc and `client/src/main` for signatures — the API is still changing
+2. `client/src/test` for actual behavior, including edge cases
+3. `examples/` for idiomatic usage — they are exercised by the runner
+4. `docs/` for concepts and the feature map
+5. aerospike.com/docs for server-side semantics and version gates
+
+A narrative doc that contradicts the source is stale, not authoritative. Report it.
+
+### Known traps
+
+* **Do not mix legacy client idioms into SDK code.** No `AerospikeClient`,
+  no `WritePolicy`/`RecordExistsAction` flags, no `Exp.build(...)` trees. The SDK
+  expresses intent through the verb (`insert` vs `upsert`), configuration through
+  `Behavior`, and filters through AEL strings.
+* **Do not hand-roll batch fan-out.** Use the heterogeneous batch chain, and pass
+  `dataSet.ids(...)` rather than looping over `dataSet.id(...)`.
+* **`Cluster` is `Closeable`** — wrap it in try-with-resources; do not create one
+  per request.
 * **Do not special-case a batch of one key.** A node sub-batch of size 1 already uses the single-record path. Application-level `if (n == 1)` branching is redundant; generated code has been observed reimplementing this optimization. See [Heterogeneous Batch Chains](docs/key-features.md#heterogeneous-batch-chains).
 * **Do not loop single-key calls to emulate a batch.** Pass `users.ids(...)` (or a `List<Key>`) to `session.query`, `session.exists`, or a write verb. The SDK uses the same verb for one key and many; looping `session.query(users.id(x))` issues sequential point calls.
 * **Path-expression removal is `onEachChild(…).removeMatches()`, not a missing API.** Do not build `CdtOperation.modifyByPath` with `Exp.removeResult()`, and do not use `.remove()` after `onEachChild` — `.remove()` is the single-selection terminal. Server 8.1.1+. See [Path iteration](docs/key-features.md#path-iteration-oneachchild).
 
-## Building
+### Verifying generated code
+
+    mvn compile
+    mvn test
+    ./examples/run_examples <ExampleName> -h localhost -p 3000 -n test
+
+### Aerospike agent skills
+
+[aerospike/agent-skills](https://github.com/aerospike/agent-skills) carries
+core-database and data-modeling guidance - key design, record sizing, collection
+choice, indexing. Complementary to this repo, which is authoritative for the SDK API.
+
+### Building
 
 ```bash
 mvn compile        # Compile
@@ -142,7 +132,7 @@ mvn test           # Run tests
 mvn javadoc:javadoc  # Generate Javadoc
 ```
 
-## Installation
+### Installation
 
 Include this library in your application via a maven dependency. Replace $version with the expected library version.
 
@@ -152,30 +142,12 @@ Include this library in your application via a maven dependency. Replace $versio
     <version>$version</version>
 </dependency>
 
-## Requirements
+### Requirements
 
 - Java 21+ (Java 24+ recommended for improved virtual thread performance)
 - Maven 3.9.5+
 
-## AI coding agent entry point
-
-Maven central package `aerospike-client-sdk`.
-
-**Three Aerospike Java client packages exist and they are not interchangeable:**
-
-| Package | What it is |
-|---|---|
-| `aerospike-client-sdk` | this SDK - fluent, type-safe, and built for modern Java (21+) with virtual thread support. |
-| `aerospike-client-jdk8` | the legacy client for JDK8+ - a different API entirely |
-| `aerospike-client-jdk21` | the legacy client for JDK21+ - a different API entirely with virtual thread support. |
-
-## Aerospike agent skills
-
-[aerospike/agent-skills](https://github.com/aerospike/agent-skills) carries
-core-database and data-modeling guidance - key design, record sizing, collection
-choice, indexing. Complementary to this repo, which is authoritative for the SDK API.
-
-## Resources
+### Resources
 
 - **Maven Central:** https://mvnrepository.com/artifact/com.aerospike/aerospike-client-sdk
 - **Documentation:** https://aerospike.com/docs/develop/client/sdk/
