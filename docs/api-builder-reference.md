@@ -12,7 +12,10 @@ arrow is a method call that transitions to the next builder.
 flowchart LR
     S([Session])
 
-    S -- "upsert / insert / update\nreplace / replaceIfExists" --> COB[ChainableOperationBuilder]
+    S -- "upsert / insert / update\nreplace / replaceIfExists (Key)" --> COB[ChainableOperationBuilder]
+    S -- "upsert / insert / update\nreplace / replaceIfExists (DataSet)" --> OOB[OperationObjectBuilder]
+    OOB -- ".bins(names)" --> IVB[IdValuesBuilder]
+    IVB -- ".id(x)" --> IVR[IdValuesRowBuilder]
     S -- "delete / touch / exists" --> CNB[ChainableNoBinsBuilder]
     S -- "query(Key)" --> CQB[ChainableQueryBuilder]
     S -- "query(DataSet)" --> QB[QueryBuilder]
@@ -26,7 +29,6 @@ flowchart LR
     BUFB -- ".function(pkg, fn)" --> BUB[BackgroundUdfBuilder]
 
     COB -- ".bin(name)" --> BB[BinBuilder]
-    COB -- ".bins(names)" --> BVB[BinsValuesBuilder]
 
     CQB -- ".bin(name)" --> QBB[QueryBinBuilder]
 
@@ -54,7 +56,7 @@ flowchart LR
     CNB -- ".execute()" --> RS
     CQB -- ".execute()" --> RS
     CUB -- ".execute()" --> RS
-    BVB -- ".execute()" --> RS
+    IVR -- ".execute()" --> RS
     QB -- ".execute()" --> RS
     BOB -- ".execute()" --> ET([ExecuteTask])
     BUB -- ".execute()" --> ET
@@ -107,7 +109,6 @@ The invertable variants add `getAllOther*` and `removeAllOthers*` methods.
 ```
 session.upsert(key)
     ├── .bin(name)                        → BinBuilder
-    ├── .bins(name, ...)                  → BinsValuesBuilder
     │
     ├── .expireRecordAfter(Duration)      // Per-record expiration
     ├── .expireRecordAfterSeconds(int)
@@ -194,7 +195,8 @@ session.delete(key)
     │
     ├── .notInAnyTransaction()
     ├── .inTransaction(Txn)
-    ├── .durablyDelete(boolean)
+    ├── .withDurableDelete()
+    ├── .withoutDurableDelete()
     │
     ├── .upsert(key) / .insert / ...      → ChainableOperationBuilder
     ├── .delete(key) / .touch / .exists
@@ -212,7 +214,6 @@ session.delete(key)
 
 ```
 session.query(key)
-    ├── .bins(name, ...)
     ├── .readingOnlyBins(name, ...)
     ├── .withNoBins()
     ├── .bin(name)                        → QueryBinBuilder
@@ -314,13 +315,17 @@ session.executeUdf(key).function("pkg", "fn")
     └── .executeAsync(ErrorHandler)       → RecordStream
 ```
 
-### BinsValuesBuilder
+### IdValuesBuilder / IdValuesRowBuilder
 
 ```
-session.upsert(key).bins("a", "b").values(1, 2)
-    ├── .values(...)                      // Values for next key
+session.upsert(dataSet).bins("a", "b")    → IdValuesBuilder
+    └── .id(id)                           → IdValuesRowBuilder
+
+IdValuesRowBuilder (after .id(...)):
+    ├── .values(...)                      // Values for this id, one per bin
+    ├── .id(id)                           // Start the next record
     │
-    ├── .ensureGenerationIs(int)
+    ├── .ensureGenerationIs(int)          // Per record: applies to the last .values()
     ├── .expireRecordAfter(Duration)
     ├── .expireRecordAfterSeconds(int)
     ├── .expireRecordAt(Date)
@@ -331,20 +336,8 @@ session.upsert(key).bins("a", "b").values(1, 2)
     │
     ├── .defaultExpireRecordAfter(Duration)
     ├── .defaultExpireRecordAfterSeconds(long)
-    ├── .defaultExpireRecordAt(LocalDateTime)
-    ├── .defaultExpireRecordAt(Date)
     ├── .defaultNeverExpire()
-    ├── .defaultNoChangeInExpiration()
     ├── .defaultExpiryFromServerDefault()
-    │
-    ├── .where(String, Object...)
-    ├── .where(BooleanExpression)
-    ├── .where(PreparedAel, Object...)
-    ├── .where(Exp)
-    ├── .where(Expression)
-    │
-    ├── .failOnFilteredOut()
-    ├── .includeMissingKeys()
     │
     ├── .notInAnyTransaction()
     ├── .inTransaction(Txn)
@@ -412,8 +405,6 @@ session.upsert(dataSet)
     └── .includeMissingKeys()
 
 ObjectBuilder (after .object()):
-    ├── .object(obj2)                     // Add more objects
-    ├── .objects(List<T>)
     ├── .using(RecordMapper<T>)           // Override mapper
     │
     ├── .ensureGenerationIs(int)

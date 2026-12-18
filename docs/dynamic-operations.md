@@ -11,7 +11,7 @@ This guide shows you how.
 ## Table of Contents
 
 1. [Setting Bins Dynamically](#1-setting-bins-dynamically)
-2. [The bins/values Shorthand](#2-the-binsvalues-shorthand)
+2. [The bins/id/values Shorthand](#2-the-binsidvalues-shorthand)
 3. [Building Operations Dynamically](#3-building-operations-dynamically)
 4. [Heterogeneous Batch Operations](#4-heterogeneous-batch-operations)
 5. [Dynamic CDT (List & Map) Operations](#5-dynamic-cdt-list--map-operations)
@@ -89,11 +89,26 @@ builder.execute();
 
 ---
 
-## 2. The bins/values Shorthand
+## 2. The bins/id/values Shorthand
 
-When writing the **same set of bins** across **multiple keys** — potentially with **different values per key** — the `bins()` / `values()` pattern is the cleanest approach.
+When writing the **same set of bins** to **several records in one `DataSet`** — usually with **different values per record** — name the bins once with `bins()`, then give each record as an `id(...)` followed by its `values(...)`. Start from `session.upsert(dataSet)` (or `insert`, `update`, `replace`, `replaceIfExists`), not from a key.
+
+### Different Values Per Record
+
+Call `.id()` then `.values()` once per record; values are matched to the bin names by position:
+
+```java
+session.upsert(users)
+    .bins("name", "age")
+    .id("u1").values("Alice", 30)
+    .id("u2").values("Bob", 25)
+    .id("u3").values("Carol", 35)
+    .execute();
+```
 
 ### Same Values for All Keys
+
+When every record gets the same values, pass the keys and set the bins once:
 
 ```java
 List<Key> keys = List.of(
@@ -103,26 +118,15 @@ List<Key> keys = List.of(
 );
 
 session.upsert(keys)
-    .bins("status", "updatedAt")
-    .values("active", System.currentTimeMillis())
+    .bin("status").setTo("active")
+    .bin("updatedAt").setTo(System.currentTimeMillis())
     .execute();
 // All three keys get status="active" and the same timestamp.
 ```
 
-### Different Values Per Key
+### Different Values Per Record — From a Collection
 
-Call `.values()` once per key, in order:
-
-```java
-session.upsert(users.id("u1"), users.id("u2"), users.id("u3"))
-    .bins("name", "age")
-    .values("Alice", 30)   // u1
-    .values("Bob", 25)     // u2
-    .values("Carol", 35)   // u3
-    .execute();
-```
-
-### Different Values Per Key — From a Collection
+`id(...)` and `values(...)` add to the same builder, so you can keep adding rows in a loop:
 
 ```java
 record Person(String id, String name, int age) {}
@@ -133,30 +137,28 @@ List<Person> people = List.of(
     new Person("u3", "Carol", 35)
 );
 
-List<Key> keys = people.stream()
-    .map(p -> users.id(p.id()))
-    .toList();
+Person first = people.get(0);
+IdValuesRowBuilder builder = session.upsert(users)
+    .bins("name", "age")
+    .id(first.id()).values(first.name(), first.age());
 
-var builder = session.upsert(keys)
-    .bins("name", "age");
-
-for (Person p : people) {
-    builder.values(p.name(), p.age());
+for (Person p : people.subList(1, people.size())) {
+    builder.id(p.id()).values(p.name(), p.age());
 }
 
 builder.execute();
 ```
 
-### Per-Key Options
+### Per-Record Options
 
-With `bins/values`, you can set options like TTL or generation **per record**:
+You can set options like TTL or generation **per record**; each applies to the most recent `values(...)`:
 
 ```java
-session.upsert(users.id("u1"), users.id("u2"))
+session.upsert(users)
     .bins("name", "tier")
-    .values("Alice", "premium")
+    .id("u1").values("Alice", "premium")
         .expireRecordAfter(Duration.ofDays(365))
-    .values("Bob", "trial")
+    .id("u2").values("Bob", "trial")
         .expireRecordAfter(Duration.ofDays(30))
     .execute();
 ```
@@ -170,9 +172,10 @@ session.upsert(users.id("u1"), users.id("u2"))
 In the standard client, you might build a list of `Operation` objects:
 
 ```java
+// Standard client — operations in a list
 List<Operation> ops = new ArrayList<>();
 ops.add(Operation.put(new Bin("name", "Tim")));
-ops.add(MapOperation.getByKey("rooms", Value.get("room1"), ...));
+ops.add(MapOperation.getByKey("rooms", Value.get("room1"), MapReturnType.VALUE));
 client.operate(policy, key, ops.toArray(new Operation[0]));
 ```
 
@@ -282,8 +285,11 @@ This is where the pattern requires a little more thought. Because each operation
 record WriteTask(Key key, Map<String, Object> bins) {}
 record DeleteTask(Key key) {}
 
-List<WriteTask> writes = ...;
-List<DeleteTask> deletes = ...;
+List<WriteTask> writes = List.of(
+    new WriteTask(users.id("u1"), Map.of("name", "Alice", "age", 30)),
+    new WriteTask(users.id("u2"), Map.of("name", "Bob"))
+);
+List<DeleteTask> deletes = List.of(new DeleteTask(users.id("u9")));
 
 // Start with the first write
 var builder = session.upsert(writes.get(0).key());
@@ -316,7 +322,8 @@ if (!deletes.isEmpty()) {
 When the operation is the same for all keys, just pass the list of keys:
 
 ```java
-List<Key> keys = customers.stream()
+List<Customer> customerList = getCustomersToUpdate();
+List<Key> keys = customerList.stream()
     .map(c -> users.id(c.getId()))
     .toList();
 
@@ -391,7 +398,7 @@ long count = session.query(key)
     .bin("inventory")
         .onMapKey(category)
         .onMapKey(product)
-        .get()
+        .getValues()
     .execute()
     .getFirstRecord()
     .getLong("inventory");
@@ -415,8 +422,8 @@ RecordMapper<Customer> mapper = new RecordMapper<>() {
         );
     }
 
-    public Key toKey(Customer c) {
-        return customers.id(c.getId());
+    public Object id(Customer c) {
+        return c.getId();
     }
 
     public Customer fromMap(Map<String, Object> map, Key key, int gen) {
@@ -443,7 +450,7 @@ for (Customer c : customerList) {
 }
 ```
 
-> **Note:** Each `.execute()` is a separate server call. If you need these in a single batch, use the `bins/values` pattern or the heterogeneous batch chain described in Section 4.
+> **Note:** Each `.execute()` is a separate server call. If you need these in a single batch, use `objects(...)` (one call for the whole list), the `bins/id/values` pattern, or the heterogeneous batch chain described in Section 4.
 
 ---
 
@@ -544,7 +551,7 @@ session.doInTransaction(txn -> {
 | --------------------------------------------------- | --------------------------------------------------- |
 | Set bins from a `Map<String, Object>`               | Loop: `.bin(name).setTo(value)`                     |
 | Set the same bins on multiple keys                  | `session.upsert(keys).bin("x").setTo(v).execute()`  |
-| Set different values per key                        | `.bins("a", "b").values(1, 2).values(3, 4)`         |
+| Set different values per key                        | `session.upsert(dataSet).bins("a", "b").id(1).values(1, 2).id(2).values(3, 4)` |
 | Build operations conditionally                      | `var b = session.upsert(key); if (...) b.bin(...)...` |
 | Mix writes + reads + deletes in one batch           | Chain: `.upsert(k1).bin(...).delete(k2).query(k3)`  |
 | Add many items to a list                            | `.bin("list").listAppendItems(myList)`               |
