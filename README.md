@@ -1,9 +1,5 @@
 # Aerospike Java SDK
 
-> [!NOTE]
-> This is a developer preview, not yet ready for production use, but with future releases planned. We encourage feedback from the Aerospike
-> developer community through GitHub issues.
-
 A ground-up redesign of the Aerospike Java client — fluent, type-safe, and built for modern Java (21+).
 
 ## Quick Start
@@ -141,7 +137,42 @@ mvn test           # Run tests
 mvn javadoc:javadoc  # Generate Javadoc
 ```
 
+## Installation
+
+Include this library in your application via a maven dependency. Replace $version with the expected library version.
+
+<dependency>
+    <groupId>com.aerospike</groupId>
+    <artifactId>aerospike-client-sdk</artifactId>
+    <version>$version</version>
+</dependency>
+
 ## Requirements
 
 - Java 21+ (Java 24+ recommended for improved virtual thread performance)
 - Maven 3.9.5+
+
+## AI coding agent entry point
+
+Maven central package `aerospike-client-sdk`.
+
+**Three Aerospike Java client packages exist and they are not interchangeable:**
+
+| Package | What it is |
+|---|---|
+| `aerospike-client-sdk` | this SDK - fluent, type-safe, and built for modern Java (21+) with virtual thread support. |
+| `aerospike-client-jdk8` | the legacy client for JDK8+ - a different API entirely |
+| `aerospike-client-jdk21` | the legacy client for JDK21+ - a different API entirely with virtual thread support. |
+
+## Aerospike agent skills
+
+[aerospike/agent-skills](https://github.com/aerospike/agent-skills) carries
+core-database and data-modeling guidance - key design, record sizing, collection
+choice, indexing. Complementary to this repo, which is authoritative for the SDK API.
+
+## Resources
+
+- **Maven Central:** https://mvnrepository.com/artifact/com.aerospike/aerospike-client-sdk
+- **Documentation:** https://aerospike.com/docs/develop/client/sdk/
+- **API Reference:** https://javadoc.io/doc/com.aerospike/aerospike-client-sdk/latest/com/aerospike/client/sdk/package-summary.html
+- **Source:** https://github.com/aerospike/aerospike-client-java-sdk
