@@ -27,12 +27,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.aerospike.client.sdk.RedisKey.Table;
 
 /**
  * Reads and writes records of the server's built-in Redis gateway ({@code asd --preview resp}).
@@ -108,6 +112,58 @@ public class RedisKeyIntegrationTest extends ClusterTest {
             finally {
                 resp.call("DEL", id);
             }
+        }
+    }
+
+    @Test
+    public void respListSegmentFoundByRedisKey() throws IOException, InterruptedException {
+        String id = uniqueId("list");
+
+        try (Resp resp = new Resp(respHost, respPort)) {
+            try {
+                for (int i = 0; i < 4000; i += 500) {
+                    String[] cmd = new String[502];
+                    cmd[0] = "RPUSH";
+                    cmd[1] = id;
+                    for (int j = 0; j < 500; j++) {
+                        cmd[j + 2] = "e" + (i + j);
+                    }
+                    resp.call(cmd);
+                }
+
+                Key owner = RedisKey.of(args.namespace, 0, id);
+                List<?> lmeta = awaitSegments(owner);
+                long listId = ((Number)lmeta.get(2)).longValue();
+                long begin = ((Number)lmeta.get(3)).longValue();
+
+                byte[] segKey = ByteBuffer.allocate(17).put((byte)'L').putLong(listId).putLong(begin).array();
+                Key segment = RedisKey.of(args.namespace, 0, Table.SEGMENTS, segKey);
+
+                assertThat(segment.setName).isEqualTo("r_ls");
+                assertThat(session.query(segment).execute().getFirstRecord()).isNotNull();
+
+                Key plain = new Key(args.namespace, "r_ls", segKey);
+                assertThat(session.query(plain).execute().getFirstRecord()).isNull();
+            }
+            finally {
+                resp.call("DEL", id);
+            }
+        }
+    }
+
+    // The gateway spills a long list into segment records from a background job.
+    private static List<?> awaitSegments(Key owner) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 15000;
+
+        while (true) {
+            Record record = session.query(owner).execute().getFirstRecord();
+            List<?> lmeta = record == null ? null : record.getList("lmeta");
+
+            if (lmeta != null && ((Number)lmeta.get(4)).longValue() > ((Number)lmeta.get(3)).longValue()) {
+                return lmeta;
+            }
+            assertThat(System.currentTimeMillis()).as("list spilled into segments").isLessThan(deadline);
+            Thread.sleep(100);
         }
     }
 
