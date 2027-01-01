@@ -22,9 +22,7 @@
     </license>
   </licenses>
 
-  <scm child.scm.connection.inherit.append.path="false"
-       child.scm.developerConnection.inherit.append.path="false"
-       child.scm.url.inherit.append.path="false">
+  <scm child.scm.connection.inherit.append.path="false" child.scm.developerConnection.inherit.append.path="false" child.scm.url.inherit.append.path="false">
     <connection>scm:git:git@github.com:aerospike/aerospike-client-java-sdk.git</connection>
     <developerConnection>scm:git:git@github.com:aerospike/aerospike-client-java-sdk.git</developerConnection>
     <url>https://github.com/aerospike/aerospike-client-java-sdk</url>
@@ -86,7 +84,7 @@
     <commons-cli.version>1.11.0</commons-cli.version>
     <junit.version>6.0.0</junit.version>
     <assertj-core.version>3.27.7</assertj-core.version>
-    <lombok.version>1.18.42</lombok.version>
+    <lombok.version>1.18.48</lombok.version>
     <slf4j.version>2.0.18</slf4j.version>
   </properties>
 
